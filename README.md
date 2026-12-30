@@ -148,6 +148,18 @@ If a key does nothing, you are probably still typing in the notes. Click the map
 Everything is saved as you work, and is there to edit the next time you open the app. It is kept in
 `course.json` in the [course's folder](#your-files). Copy that folder somewhere safe as a backup.
 
+## Share a course
+
+To give a course to someone else or move it to another Mac, open the course menu at the top left and choose
+**Export course…**. It is saved as one `.birdiebook` file. To open one, choose **Import course…**.
+
+Both ask whether to include what belongs to the player: shots, targets, measurements, notes and tees. Leave that out to
+share only the map of the course. The tee then goes back to the start of the centreline.
+
+Importing always makes a new course and never changes one you have. If the name is taken, it gets a number. Elevation data
+is too large for the file, so [add it](#elevation-data) again, or copy `terrain.bin`, `terrain.hdr` and
+`terrain_credit.txt` from the other [course folder](#your-files) and open the course again.
+
 ## Read the pages
 
 The gear next to the export buttons opens the settings. The first three change the printed pages, and each course remembers

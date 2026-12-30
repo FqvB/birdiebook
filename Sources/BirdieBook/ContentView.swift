@@ -48,6 +48,15 @@ struct ContentView: View {
                 }
                 Divider()
                 Button("New course…") { isCreatingCourse = true }
+                Button("Import course…") {
+                    if let answer = CourseFilePanel.askWhatToImport() { editor.importCourse(from: answer.url, includingPlan: answer.includesPlan) }
+                }
+                Button("Export course…") {
+                    guard let folder = editor.folder, let answer = CourseFilePanel.askWhereToExport(courseNamed: folder.name) else { return }
+                    editor.exportCourse(to: answer.url, includingPlan: answer.includesPlan)
+                }
+                .disabled(!editor.canExportCourse)
+                Divider()
                 Button("Import from OpenStreetMap") {
                     if let mapCentre = editor.mapCentre { Task { await editor.importFromOpenStreetMap(near: mapCentre) } }
                 }

@@ -34,6 +34,16 @@ struct CourseFolder: Hashable {
         return (files ?? []).contains { $0.lastPathComponent == "course.json" || $0.pathExtension == "geojson" }
     }
 
+    /// The name itself, or with a number when there already is a course called that.
+    static func unusedName(like name: String) -> String {
+        // The name comes from a file, so it may hold what a folder name cannot.
+        let cleaned = name.components(separatedBy: CharacterSet(charactersIn: "/:").union(.controlCharacters)).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: ".")))
+        let base = cleaned.isEmpty ? "Course" : String(cleaned.prefix(100))
+        let candidates = sequence(first: 1) { $0 + 1 }.lazy.map { $0 == 1 ? base : "\(base) \($0)" }
+        return candidates.first { !FileManager.default.fileExists(atPath: library.appendingPathComponent($0).path) } ?? base
+    }
+
     static func create(named name: String, _ course: GolfCourse) throws -> CourseFolder {
         guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), !name.contains(":") else {
             throw CourseError(errorDescription: "“\(name)” cannot be used as a folder name.")

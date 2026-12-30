@@ -163,6 +163,42 @@ final class CourseEditor: ObservableObject {
         }
     }
 
+    // MARK: Course files
+
+    var canExportCourse: Bool { folder != nil && isSavingAllowed }
+
+    func exportCourse(to url: URL, includingPlan: Bool) {
+        finishDrawing()
+        guard canExportCourse, let folder else { return }
+        do {
+            var url = url
+            if url.pathExtension.lowercased() != CourseFile.fileExtension {
+                // Importing only offers files with this ending. The panel has not asked about replacing this other name.
+                url.appendPathExtension(CourseFile.fileExtension)
+                guard !FileManager.default.fileExists(atPath: url.path) else {
+                    throw CourseError(errorDescription: "There is already a file called “\(url.lastPathComponent)” there. Choose another name.")
+                }
+            }
+            try CourseFile(name: folder.name, course: course, includingPlan: includingPlan).write(to: url)
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            message = "The course could not be exported.\n\n\(error.localizedDescription)"
+        }
+    }
+
+    /// Always makes a new course, so that nothing of an existing one is ever replaced.
+    func importCourse(from url: URL, includingPlan: Bool) {
+        do {
+            let file = try CourseFile(readingFrom: url)
+            let name = CourseFolder.unusedName(like: file.name)
+            open(try CourseFolder.create(named: name, includingPlan ? file.course : file.course.withoutPlan))
+            message = "Imported “\(name)” as a new course.\n\nElevation data is not part of the file. Without it, the pages have no slopes or "
+                + "elevation changes."
+        } catch {
+            message = "The course could not be imported.\n\n\(error.localizedDescription)"
+        }
+    }
+
     /// Only an empty course can be imported into, so that nothing drawn is ever replaced.
     var canImport: Bool { folder != nil && isSavingAllowed && !isImporting && course.holes.allSatisfy(\.shapes.isEmpty) }
 
