@@ -1,4 +1,5 @@
 import AppKit
+import MapKit
 import SwiftUI
 
 enum EditorTool: String, CaseIterable, Identifiable {
@@ -26,6 +27,12 @@ enum EditorTool: String, CaseIterable, Identifiable {
     }
 }
 
+enum VisiblePage: String, CaseIterable {
+    case map = "Map"
+    case hole = "Hole page"
+    case green = "Green page"
+}
+
 /// A point on the map that can be dragged.
 enum DraggablePoint: Hashable {
     case myTee
@@ -34,11 +41,13 @@ enum DraggablePoint: Hashable {
 
 @MainActor
 final class CourseEditor: ObservableObject {
-    @Published private(set) var course = GolfCourse()
+    @Published private(set) var folder: CourseFolder?
+    @Published private(set) var course = GolfCourse(holeCount: 18)
+    @Published private(set) var terrain: Terrain?
     @Published private(set) var selectedHoleNumber = 1
     @Published private(set) var activeTool = EditorTool.select
     @Published private(set) var pointsBeingDrawn: [GeographicPoint] = []
-    @Published private(set) var isShowingHolePage = false
+    @Published private(set) var visiblePage = VisiblePage.map
     @Published var selectedShapeID: UUID?
     @Published var errorMessage: String?
 
@@ -48,12 +57,51 @@ final class CourseEditor: ObservableObject {
     private var isSavingAllowed = false
     private var isDragging = false
 
+    private static let lastCourseKey = "lastCourseName"
+
     init() {
+        let folders = CourseFolder.all()
+        let lastName = UserDefaults.standard.string(forKey: Self.lastCourseKey)
+        if let folder = folders.first(where: { $0.name == lastName }) ?? folders.first { open(folder) }
+    }
+
+    // MARK: Courses
+
+    func open(_ newFolder: CourseFolder) {
+        finishDrawing()
+        undoHistory = []
+        selectedShapeID = nil
+        isSavingAllowed = false
+        folder = newFolder
+        terrain = nil
+        course = GolfCourse(holeCount: 18)
+        selectedHoleNumber = 1
         do {
-            course = try CourseFile.loadOrImport()
+            course = try newFolder.load()
             isSavingAllowed = true
+            UserDefaults.standard.set(newFolder.name, forKey: Self.lastCourseKey)
         } catch {
-            errorMessage = "The course could not be loaded, so nothing will be saved.\n\n\(error.localizedDescription)"
+            errorMessage = "\(newFolder.name) could not be loaded, so nothing will be saved.\n\n\(error.localizedDescription)"
+        }
+        do {
+            terrain = try Terrain.load(from: newFolder)
+        } catch {
+            errorMessage = "The terrain of \(newFolder.name) could not be loaded.\n\n\(error.localizedDescription)"
+        }
+    }
+
+    /// Looks the course up by name so that the map opens on it.
+    func createCourse(named name: String, holeCount: Int) async {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = name
+        request.resultTypes = .pointOfInterest // Leaves out streets and towns with a similar name.
+        let foundCoordinate = try? await MKLocalSearch(request: request).start().mapItems.first?.placemark.coordinate
+        do {
+            open(try CourseFolder.create(
+                named: name, GolfCourse(holeCount: holeCount, startingLocation: foundCoordinate.map(GeographicPoint.init))))
+            if foundCoordinate == nil { errorMessage = "\(name) was not found on the map. Move the map to it yourself." }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -72,9 +120,9 @@ final class CourseEditor: ObservableObject {
     private func recordUndo() { undoHistory.append((selectedHoleNumber, course.holes)) }
 
     private func save() {
-        guard isSavingAllowed else { return }
+        guard isSavingAllowed, let folder else { return }
         do {
-            try CourseFile.save(course)
+            try folder.save(course)
         } catch {
             errorMessage = "course.json could not be saved.\n\n\(error.localizedDescription)"
         }
@@ -109,15 +157,16 @@ final class CourseEditor: ObservableObject {
 
     // MARK: Pages
 
-    func showHolePage(_ isShowing: Bool) {
+    func show(_ page: VisiblePage) {
         selectTool(.select)
-        isShowingHolePage = isShowing
+        visiblePage = page
     }
 
     func export(_ book: Book) {
         finishDrawing()
+        guard let folder else { return }
         do {
-            NSWorkspace.shared.activateFileViewerSelecting(try book.export(course))
+            NSWorkspace.shared.activateFileViewerSelecting(try book.export(course, folder: folder, terrain: terrain))
         } catch {
             errorMessage = "\(book.rawValue) could not be exported.\n\n\(error.localizedDescription)"
         }
@@ -222,7 +271,7 @@ final class CourseEditor: ObservableObject {
 
     /// Returns true when the key was used. Keys typed into a text field are left alone.
     func handleKeyDown(_ event: NSEvent) -> Bool {
-        guard event.window?.attachedSheet == nil, !(event.window?.firstResponder is NSText) else { return false }
+        guard event.window?.attachedSheet == nil, event.window?.sheetParent == nil, !(event.window?.firstResponder is NSText) else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control])
         let character = event.charactersIgnoringModifiers?.lowercased()
 
@@ -230,7 +279,7 @@ final class CourseEditor: ObservableObject {
             undo()
             return true
         }
-        guard modifiers.isEmpty, !isShowingHolePage else { return false }
+        guard modifiers.isEmpty, visiblePage == .map else { return false }
         switch character {
         case "b":
             selectTool(.bunker)

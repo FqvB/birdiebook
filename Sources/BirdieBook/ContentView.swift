@@ -4,6 +4,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var editor: CourseEditor
     @State private var keyboardMonitor: Any?
+    @State private var isCreatingCourse = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -11,21 +12,26 @@ struct ContentView: View {
             Divider()
             VStack(spacing: 0) {
                 pageRow.padding(8)
-                if editor.isShowingHolePage {
-                    PDFPreview(data: PDFRenderer.pdf(of: [.hole(editor.hole)]))
-                } else {
+                switch editor.visiblePage {
+                case .map:
                     toolRow.padding([.horizontal, .bottom], 8)
                     CourseMapView(editor: editor)
+                case .hole:
+                    PDFPreview(data: PDFRenderer.pdf(of: [.hole(editor.hole, editor.terrain)]))
+                case .green:
+                    PDFPreview(data: PDFRenderer.pdf(of: [.green(editor.hole, editor.terrain)]))
                 }
             }
         }
-        .navigationTitle("Hole \(editor.selectedHoleNumber)")
+        .navigationTitle([editor.folder?.name, "Hole \(editor.selectedHoleNumber)"].compactMap { $0 }.joined(separator: " – "))
+        .sheet(isPresented: $isCreatingCourse) { NewCourseSheet(editor: editor) }
         .alert("BirdieBook", isPresented: Binding(get: { editor.errorMessage != nil },
                                                   set: { if !$0 { editor.errorMessage = nil } })) {
         } message: {
             Text(editor.errorMessage ?? "")
         }
         .onAppear {
+            isCreatingCourse = editor.folder == nil
             keyboardMonitor = keyboardMonitor ?? NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 editor.handleKeyDown(event) ? nil : event
             }
@@ -34,6 +40,14 @@ struct ContentView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
+            Menu(editor.folder?.name ?? "No course") {
+                ForEach(CourseFolder.all(), id: \.self) { folder in
+                    Button(folder.name) { editor.open(folder) }
+                }
+                Divider()
+                Button("New course…") { isCreatingCourse = true }
+            }
+            .padding(12)
             List(selection: Binding(get: { editor.selectedHoleNumber }, set: { if let number = $0 { editor.selectHole(number) } })) {
                 ForEach(editor.course.holes, id: \.number) { hole in
                     HStack {
@@ -78,9 +92,8 @@ struct ContentView: View {
 
     private var pageRow: some View {
         HStack {
-            Picker("View", selection: Binding(get: { editor.isShowingHolePage }, set: editor.showHolePage)) {
-                Text("Map").tag(false)
-                Text("Hole page").tag(true)
+            Picker("View", selection: Binding(get: { editor.visiblePage }, set: editor.show)) {
+                ForEach(VisiblePage.allCases, id: \.self) { Text($0.rawValue) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -103,6 +116,39 @@ struct ContentView: View {
             Spacer()
             Button("Undo", systemImage: "arrow.uturn.backward", action: editor.undo).disabled(!editor.canUndo)
         }
+    }
+}
+
+struct NewCourseSheet: View {
+    @ObservedObject var editor: CourseEditor
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var holeCount = 18
+    @State private var isSearching = false
+
+    var body: some View {
+        Form {
+            TextField("Course name", text: $name, prompt: Text("Full name, such as Royal Melbourne Golf Club"))
+            Picker("Holes", selection: $holeCount) {
+                Text("9").tag(9)
+                Text("18").tag(18)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create") {
+                    isSearching = true
+                    Task {
+                        await editor.createCourse(named: name.trimmingCharacters(in: .whitespaces), holeCount: holeCount)
+                        dismiss()
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isSearching)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
     }
 }
 

@@ -69,6 +69,10 @@ struct PageOrientation {
     func rotated(_ point: CGPoint) -> CGPoint {
         CGPoint(x: point.x * up.y - point.y * up.x, y: point.x * up.x + point.y * up.y)
     }
+
+    func unrotated(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x * up.y + point.y * up.x, y: point.y * up.y - point.x * up.x)
+    }
 }
 
 func boundingBox(of points: [CGPoint]) -> CGRect {

@@ -52,6 +52,7 @@ struct CourseMapView: View {
         }
         .onAppear(perform: zoomToSelectedHole)
         .onChange(of: editor.selectedHoleNumber) { zoomToSelectedHole() }
+        .onChange(of: editor.folder) { zoomToSelectedHole() }
     }
 
     @MapContentBuilder
@@ -132,16 +133,21 @@ struct CourseMapView: View {
 
     // MARK: Camera
 
+    private func pointsToShow(of hole: GolfHole) -> [GeographicPoint] {
+        hole.shapes.filter { $0.kind != .water }.flatMap(\.points) + [hole.myTee].compactMap { $0 }
+    }
+
     private func zoomToSelectedHole() {
-        let coordinates = editor.hole.shapes.filter { $0.kind != .water }.flatMap(\.points)
-            + [editor.hole.myTee].compactMap { $0 }
+        var coordinates = pointsToShow(of: editor.hole)
+        // An empty hole opens on the rest of the course.
+        if coordinates.isEmpty { coordinates = editor.course.holes.flatMap(pointsToShow) }
         let latitudes = coordinates.map(\.latitude), longitudes = coordinates.map(\.longitude)
         guard let south = latitudes.min(), let north = latitudes.max(),
               let west = longitudes.min(), let east = longitudes.max()
         else {
-            // Millennium Golf Course, Vilamoura.
-            cameraPosition = .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 37.1042, longitude: -8.1325),
-                                                        latitudinalMeters: 1500, longitudinalMeters: 1500))
+            cameraPosition = editor.course.startingLocation.map {
+                .region(MKCoordinateRegion(center: $0.coordinate, latitudinalMeters: 1500, longitudinalMeters: 1500))
+            } ?? .automatic
             return
         }
         cameraPosition = .region(MKCoordinateRegion(

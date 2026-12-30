@@ -13,6 +13,7 @@ struct HoleMeasurements {
         let label: String
         let position: CGPoint
         let green: (front: Double, middle: Double, back: Double)?
+        let elevationChangeToGreen: Double?
     }
 
     let projection: LocalMetreProjection
@@ -22,8 +23,10 @@ struct HoleMeasurements {
     let length: Double?
     let hazards: [Hazard]
     let targets: [Target]
+    let hasTerrain: Bool
+    let elevationChangeFromTeeToGreen: Double?
 
-    init?(hole: GolfHole) {
+    init?(hole: GolfHole, terrain: Terrain?) {
         guard let origin = hole.myTee ?? hole.shapes.first?.points.first else { return nil }
         let projection = LocalMetreProjection(origin: origin)
         let myTee = hole.myTee.map(projection.metres)
@@ -44,6 +47,13 @@ struct HoleMeasurements {
                 }
         }
 
+        /// Positive when the middle of the green is higher than the point.
+        func elevationChangeToGreen(from point: GeographicPoint?) -> Double? {
+            guard let terrain, let point, let green, let start = terrain.elevation(at: point),
+                  let end = terrain.elevation(at: projection.geographicPoint(fromMetres: green.centroid)) else { return nil }
+            return end - start
+        }
+
         self.projection = projection
         self.myTee = myTee
         self.centreline = centreline
@@ -52,8 +62,11 @@ struct HoleMeasurements {
         self.hazards = hazards(ofKind: .bunker, letter: "B") + hazards(ofKind: .water, letter: "W")
         targets = hole.shapes.filter { $0.kind == .target }.map { shape in
             let position = projection.metres(from: shape.points[0])
-            return Target(label: shape.label, position: position, green: green?.frontMiddleBackDistances(from: position))
+            return Target(label: shape.label, position: position, green: green?.frontMiddleBackDistances(from: position),
+                          elevationChangeToGreen: elevationChangeToGreen(from: shape.points[0]))
         }
+        hasTerrain = terrain != nil
+        elevationChangeFromTeeToGreen = elevationChangeToGreen(from: hole.myTee)
     }
 }
 
@@ -62,8 +75,8 @@ enum HolePage {
     private static let contentWidth = BookPage.size.width - 2 * margin
     private static let drawingArea = CGRect(x: margin, y: 152, width: 158, height: 296)
 
-    static func draw(_ hole: GolfHole, in context: CGContext) {
-        let measurements = HoleMeasurements(hole: hole)
+    static func draw(_ hole: GolfHole, terrain: Terrain?, in context: CGContext) {
+        let measurements = HoleMeasurements(hole: hole, terrain: terrain)
         drawHeader(hole, length: measurements?.length, in: context)
         if let measurements {
             drawHole(hole, measurements, in: context)
@@ -74,6 +87,10 @@ enum HolePage {
 
     private static func metresText(_ metres: Double?) -> String {
         metres.map { String(Int($0.rounded())) } ?? "–"
+    }
+
+    private static func elevationText(_ metres: Double?) -> String {
+        metres.map { String(format: "%+.1f m", $0) } ?? "no data"
     }
 
     private static func drawHeader(_ hole: GolfHole, length: Double?, in context: CGContext) {
@@ -184,7 +201,12 @@ enum HolePage {
             rows.append(.space)
         }
         rows.append(.heading("Elevation change", columns: []))
-        rows.append(.values("No terrain data", columns: []))
+        if measurements.hasTerrain {
+            rows.append(.values("Tee to green", columns: [elevationText(measurements.elevationChangeFromTeeToGreen)]))
+            rows += measurements.targets.map { .values($0.label, columns: [elevationText($0.elevationChangeToGreen)]) }
+        } else {
+            rows.append(.values("No terrain data", columns: []))
+        }
 
         let left = drawingArea.maxX + 8
         let right = BookPage.size.width - margin
@@ -193,7 +215,7 @@ enum HolePage {
         for (rowIndex, row) in rows.enumerated() {
             let baseline = drawingArea.maxY - rowHeight * CGFloat(rowIndex + 1) + 3
             func drawRow(_ title: String, _ columns: [String], bold: Bool) {
-                let columnWidth: CGFloat = 25
+                let columnWidth: CGFloat = columns.count == 1 ? 36 : 25
                 PageDrawing.drawText(title, at: CGPoint(x: left, y: baseline), font: PageDrawing.font(fontSize, bold: bold),
                                      maximumWidth: right - left - columnWidth * CGFloat(columns.count), in: context)
                 for (columnIndex, text) in columns.enumerated() {

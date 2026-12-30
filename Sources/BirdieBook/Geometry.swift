@@ -18,6 +18,11 @@ struct LocalMetreProjection {
         CGPoint(x: (point.longitude - origin.longitude) * metresPerDegreeOfLongitude,
                 y: (point.latitude - origin.latitude) * metresPerDegreeOfLatitude)
     }
+
+    func geographicPoint(fromMetres point: CGPoint) -> GeographicPoint {
+        GeographicPoint(latitude: origin.latitude + point.y / metresPerDegreeOfLatitude,
+                        longitude: origin.longitude + point.x / metresPerDegreeOfLongitude)
+    }
 }
 
 func distanceBetween(_ first: CGPoint, _ second: CGPoint) -> Double {
@@ -89,12 +94,13 @@ struct Polygon {
         return isInside
     }
 
+    func distanceToEdge(from point: CGPoint) -> Double {
+        edges.map { distanceBetween(point, closestPoint(to: point, onSegmentFrom: $0.start, to: $0.end)) }.min() ?? .infinity
+    }
+
     /// Straight-line distance from a point to the nearest and farthest part of the edge.
     func nearestAndFarthestDistance(from point: CGPoint) -> (nearest: Double, farthest: Double) {
-        let nearest = edges.map {
-            distanceBetween(point, closestPoint(to: point, onSegmentFrom: $0.start, to: $0.end))
-        }.min() ?? 0
-        return (contains(point) ? 0 : nearest, points.map { distanceBetween(point, $0) }.max() ?? 0)
+        (contains(point) ? 0 : distanceToEdge(from: point), points.map { distanceBetween(point, $0) }.max() ?? 0)
     }
 
     /// Distances to where the line from a point through the centre enters and leaves the polygon.

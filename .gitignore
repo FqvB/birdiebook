@@ -1,6 +1,4 @@
 .build/
 .gdal/
 .DS_Store
-tiles/
-terrain.*
-exports/
+courses/

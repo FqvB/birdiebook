@@ -2,10 +2,10 @@ import AppKit
 
 /// One 4.25 x 7 inch page.
 enum BookPage {
-    case cover(title: String)
-    case hole(GolfHole)
-    case green(GolfHole)
-    case credits
+    case cover(courseName: String, title: String)
+    case hole(GolfHole, Terrain?)
+    case green(GolfHole, Terrain?)
+    case credits(terrainCredit: String?)
 
     static let size = CGSize(width: 4.25 * 72, height: 7 * 72)
     /// Scale 1:480, the largest at which a green may be printed.
@@ -14,23 +14,22 @@ enum BookPage {
     func draw(in context: CGContext) {
         let middle = CGPoint(x: Self.size.width / 2, y: Self.size.height / 2)
         switch self {
-        case let .cover(title):
-            PageDrawing.drawText("Millennium Golf Course", at: CGPoint(x: middle.x, y: middle.y + 10),
-                                 font: PageDrawing.font(18, bold: true), alignment: .centre, in: context)
+        case let .cover(courseName, title):
+            PageDrawing.drawText(courseName, at: CGPoint(x: middle.x, y: middle.y + 10), font: PageDrawing.font(18, bold: true),
+                                 alignment: .centre, maximumWidth: Self.size.width - 36, in: context)
             PageDrawing.drawText(title, at: CGPoint(x: middle.x, y: middle.y - 14),
                                  font: PageDrawing.font(12), alignment: .centre, in: context)
-        case let .hole(hole):
-            HolePage.draw(hole, in: context)
-        case let .green(hole):
-            PageDrawing.drawText("\(hole.number)  Green", at: CGPoint(x: 18, y: Self.size.height - 42),
-                                 font: PageDrawing.font(20, bold: true), in: context)
-            PageDrawing.drawText("No terrain data", at: middle, font: PageDrawing.font(12), colour: .gray,
-                                 alignment: .centre, in: context)
-        case .credits:
+        case let .hole(hole, terrain):
+            HolePage.draw(hole, terrain: terrain, in: context)
+        case let .green(hole, terrain):
+            GreenPage.draw(hole, terrain: terrain, in: context)
+        case let .credits(terrainCredit):
             PageDrawing.drawText("Map data © OpenStreetMap contributors", at: CGPoint(x: middle.x, y: 60),
                                  font: PageDrawing.font(8), alignment: .centre, in: context)
-            PageDrawing.drawText("Terrain data: Direção-Geral do Território (DGT)", at: CGPoint(x: middle.x, y: 46),
-                                 font: PageDrawing.font(8), alignment: .centre, in: context)
+            if let terrainCredit {
+                PageDrawing.drawText("Terrain data: \(terrainCredit)", at: CGPoint(x: middle.x, y: 46), font: PageDrawing.font(8),
+                                     alignment: .centre, maximumWidth: Self.size.width - 36, in: context)
+            }
         }
     }
 }
@@ -40,29 +39,31 @@ enum Book: String, CaseIterable {
     case course = "Course book"
 
     /// The tournament cover makes page 2, a left-hand page, hole 1, so each hole faces its green.
-    func pages(of course: GolfCourse) -> [BookPage] {
+    private func pages(of course: GolfCourse, courseName: String, terrain: Terrain?) -> [BookPage] {
         switch self {
         case .tournament:
-            [.cover(title: rawValue)] + course.holes.flatMap { [.hole($0), .green($0)] } + [.credits]
+            [.cover(courseName: courseName, title: rawValue)]
+                + course.holes.flatMap { [.hole($0, terrain), .green($0, terrain)] } + [.credits(terrainCredit: terrain?.credit)]
         case .course:
-            course.holes.map { .hole($0) } + [.credits]
+            course.holes.map { .hole($0, terrain) } + [.credits(terrainCredit: terrain?.credit)]
         }
     }
 
     /// Pairs of pages for the A4 sheets. The tournament cover sits alone on the right to keep holes beside greens.
-    func sheets(of course: GolfCourse) -> [[BookPage?]] {
-        let pages: [BookPage?] = (self == .tournament ? [nil] : []) + pages(of: course)
+    private func sheets(of bookPages: [BookPage]) -> [[BookPage?]] {
+        let pages: [BookPage?] = (self == .tournament ? [nil] : []) + bookPages
         return stride(from: 0, to: pages.count, by: 2).map { Array(pages[$0..<min($0 + 2, pages.count)]) }
     }
 
-    /// Writes the book and its A4 version to the exports folder and returns both files.
-    func export(_ course: GolfCourse) throws -> [URL] {
-        let folder = CourseFile.folder.appendingPathComponent("exports")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let bookURL = folder.appendingPathComponent("\(rawValue).pdf")
-        let sheetsURL = folder.appendingPathComponent("\(rawValue) A4.pdf")
-        try PDFRenderer.pdf(of: pages(of: course)).write(to: bookURL, options: .atomic)
-        try PDFRenderer.a4PDF(of: sheets(of: course)).write(to: sheetsURL, options: .atomic)
+    /// Writes the book and its A4 version to the course's exports folder and returns both files.
+    func export(_ course: GolfCourse, folder: CourseFolder, terrain: Terrain?) throws -> [URL] {
+        try FileManager.default.createDirectory(at: folder.exportsURL, withIntermediateDirectories: true)
+        let bookURL = folder.exportsURL.appendingPathComponent("\(rawValue).pdf")
+        let sheetsURL = folder.exportsURL.appendingPathComponent("\(rawValue) A4.pdf")
+        let bookPages = pages(of: course, courseName: folder.name, terrain: terrain)
+        try PDFRenderer.pdf(of: bookPages).write(to: bookURL, options: .atomic)
+        try PDFRenderer.a4PDF(of: sheets(of: bookPages)).write(to: sheetsURL, options: .atomic)
+        if self == .tournament, let terrain { GreenSurface.printHighestAndLowestPoint(of: course.holes[0], terrain: terrain) }
         return [bookURL, sheetsURL]
     }
 }
