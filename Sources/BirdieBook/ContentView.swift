@@ -16,8 +16,9 @@ struct ContentView: View {
                 case .map:
                     toolRow.padding([.horizontal, .bottom], 8)
                     CourseMapView(editor: editor)
+                        .overlay(alignment: .top) { if editor.activeTool.canFindEdge { edgeBar.padding(8) } }
                 case .hole:
-                    PagePreview(page: .hole(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass), editor: editor)
+                    PagePreview(page: .hole(editor.course.printedVersion(of: editor.hole), editor.terrain, printsCompass: editor.course.printsCompass), editor: editor)
                 case .green:
                     PagePreview(page: .green(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass), editor: editor)
                 }
@@ -79,6 +80,8 @@ struct ContentView: View {
                 .id(editor.selectedHoleNumber)
             if let shape = editor.selectedShape {
                 Text("Selected: \(shape.kind == .shotPlan ? "shot plan" : shape.kind.rawValue)").font(.headline)
+                if shape.kind == .measurement { Text(String(format: "%.1f m", shape.length)) }
+                if shape.kind == .green, let size = GreenSize(of: editor.hole) { Text("Length × width \(size.text)") }
                 if shape.kind == .target {
                     TextField("Label", text: Binding(get: { shape.label }, set: editor.setLabelOfSelectedShape))
                 }
@@ -96,9 +99,22 @@ struct ContentView: View {
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
         case .shotPlan: "Click where each shot lands, starting with the tee shot. Drag a point to move it. Press Return to finish."
+        case .measurement: "Click two points to measure between them, as often as you like. Press Return when you are done."
+        case .bunker, .green, .water: edgeInstructions
         case .tree: "Click each tree. Press Return when you are done."
         default: "Click each point, then press Return to finish. Escape cancels."
         }
+    }
+
+    private var edgeInstructions: String {
+        if editor.colourOutline != nil {
+            return editor.pointsBeingDrawn.isEmpty
+                ? "Nothing found at this tolerance. Move the slider, or click another place."
+                : "Set the tolerance until the line follows the edge, then press Return. Zoom in to drag single points."
+        }
+        return editor.findsEdges && editor.pointsBeingDrawn.isEmpty
+            ? "Click once inside it. The edge is found by colour."
+            : "Click each point, then press Return to finish. Escape cancels."
     }
 
     private var pageRow: some View {
@@ -118,16 +134,32 @@ struct ContentView: View {
                 Text("Exporting…").foregroundStyle(.secondary)
             }
             Spacer()
-            Toggle("Satellite", isOn: Binding(get: { editor.course.printsSatelliteImages }, set: editor.setPrintsSatelliteImages))
-                .help("Print satellite images on the hole and green pages")
-            Toggle("Compass", isOn: Binding(get: { editor.course.printsCompass }, set: editor.setPrintsCompass))
-                .help("Print a compass on the hole and green pages")
-                .padding(.trailing, 8)
             Text("Export").foregroundStyle(.secondary)
             ForEach(Book.allCases, id: \.self) { book in
                 Button(book.rawValue) { editor.export(book) }.disabled(editor.isExporting)
             }
+            SettingsLink { Label("Settings", systemImage: "gearshape") }.labelStyle(.iconOnly).help("Settings")
         }
+    }
+
+    /// Floats above the map, so that the map does not move when it appears.
+    private var edgeBar: some View {
+        HStack {
+            Toggle("Find edge by colour", isOn: $editor.findsEdges)
+            if editor.isFindingEdge { ProgressView().controlSize(.small) }
+            if editor.colourOutline != nil {
+                Text("Tolerance").padding(.leading, 8)
+                Slider(value: Binding(get: { editor.edgeTolerance }, set: editor.setEdgeTolerance),
+                       in: Double(ColourOutline.choosableLevels.lowerBound)...Double(ColourOutline.choosableLevels.upperBound)) {
+                } minimumValueLabel: { Image(systemName: "minus") } maximumValueLabel: { Image(systemName: "plus") }
+                    .frame(width: 260)
+                Button("Done", action: editor.finishDrawing).disabled(editor.pointsBeingDrawn.isEmpty)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture {} // Clicks beside the controls do not reach the map.
     }
 
     private var toolRow: some View {
@@ -181,7 +213,8 @@ struct NewCourseSheet: View {
 /// A page as it will be printed. The satellite image appears once it has been downloaded.
 struct PagePreview: View {
     let page: BookPage
-    let editor: CourseEditor
+    /// Observed, because the page itself stays the same when satellite images are turned on.
+    @ObservedObject var editor: CourseEditor
     @State private var loadedImage: (area: SatelliteArea, image: SatelliteImage)?
 
     private var satelliteArea: SatelliteArea? { editor.course.printsSatelliteImages ? page.satelliteArea : nil }

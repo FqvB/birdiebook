@@ -111,3 +111,25 @@ struct HoleMeasurements {
         }
     }
 }
+
+/// The size of the green seen from where it is approached. Approximate, because it depends on how the outline was drawn.
+struct GreenSize {
+    let length: Double
+    let width: Double
+
+    init?(of hole: GolfHole) {
+        guard let bounds = GreenSurface(hole: hole, terrain: nil)?.bounds else { return nil }
+        length = bounds.height
+        width = bounds.width
+    }
+
+    var text: String { String(format: "≈ %.0f × %.0f m", length, width) }
+}
+
+extension CourseShape {
+    /// From the first point to the last, along every point between them.
+    var length: Double {
+        let positions = points.map(LocalMetreProjection(origin: points[0]).metres)
+        return zip(positions, positions.dropFirst()).reduce(0) { $0 + distanceBetween($1.0, $1.1) }
+    }
+}

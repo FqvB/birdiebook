@@ -24,7 +24,7 @@ You need Apple's command line tools. To install them, run `xcode-select --instal
 ```sh
 git clone https://github.com/FqvB/birdiebook.git
 cd birdiebook
-swift run
+swift run -c release
 ```
 
 Always run it from the `birdiebook` folder, because your courses are kept there. The first start takes longer while
@@ -64,15 +64,30 @@ Choose a hole on the left, then a tool above the map.
 | Select | Click a shape to select it |
 | My tee | Click where you tee off. You can also drag the yellow marker |
 | Centreline | Click from the tee to the middle of the green, with a point at each bend |
-| Fairway, Green, Bunker, Water, Woods | Click around the edge |
+| Green, Bunker, Water | Click once inside it, and the edge is found by colour |
+| Fairway, Woods | Click around the edge |
 | Tree | Click each tree. The tool stays on until you press Return |
 | Target | Click a spot, such as a layup, then type its name on the left |
 | Shots | Click where each shot lands, starting with the tee shot |
+| Measure | Click two points to measure between them, as often as you like. Press Return when you are done |
 
 Press **Return** to finish a line or an outline. A hole has one centreline and one green, so drawing a new one
 replaces the old one.
 
-**To add a bunker quickly:** press **B**, click around the edge and press **Return**.
+**To outline a bunker, green or water by colour:**
+
+1. Choose the tool (**B** for a bunker) and click once inside the shape.
+2. Move the **Tolerance** slider until the line follows the edge. Do this before moving points, because it draws the line again.
+3. Press **Return**. You can zoom in and drag single points before or after that.
+
+It works best on bunkers. A green often blends into the grass around it, and shade or trees hide the edge, so check those.
+Click another place if the first one gives a poor outline. To click around the edge yourself, turn off
+**Find edge by colour** above the map.
+
+**To measure:** press **M** and click two points. To change a measurement, select its line and drag an end. To remove it,
+select it and press **Delete**. Measurements are flat distances and are also printed on the hole page.
+
+The map shows the approximate length and width of the green beside it, seen from where you approach.
 
 **To plan your shots:** set your tee, press **S**, click where each shot lands and press **Return**. The distances show
 while you draw. Drag a landing point or your tee at any time to try something else. The distances follow the cursor.
@@ -90,12 +105,14 @@ only a few. Everything you don't mark is drawn as rough.
 | Key | Action |
 |---|---|
 | B | Start a bunker |
+| M | Start measuring |
 | T | Start adding trees |
 | S | Start a shot plan |
 | Return | Finish the shape |
 | Escape | Cancel the shape |
 | Delete | Delete the selected shape, or the last point while drawing |
 | ⌘Z | Undo |
+| ⌘, | Open the settings |
 
 If a key does nothing, you are probably still typing in the notes. Click the map first.
 
@@ -104,11 +121,13 @@ Everything is saved as you work, and is there to edit the next time you open the
 
 ## Read the pages
 
-Two checkboxes next to the export buttons change both kinds of page. Each course remembers its own choice.
+The gear next to the export buttons opens the settings. The first three change the printed pages, and each course remembers
+its own choice.
 
-- **Satellite** puts an Apple Maps photo behind the drawing, with your shapes as white outlines. It needs an internet
+- **Satellite images** puts an Apple Maps photo behind the drawing, with your shapes as white outlines. It needs an internet
   connection, and a book takes about 15 seconds to export. The photos are Apple's, so keep these books for your own use.
 - **Compass** prints a compass. The long point and the **N** show north.
+- **My measurements** prints your measurements on the hole pages.
 
 **Hole page**
 
@@ -122,6 +141,7 @@ Two checkboxes next to the export buttons change both kinds of page. Each course
 - **Carry** is the straight-line distance from your tee to the front and far edge of each hazard. Past a dogleg it is
   shorter than the distance you would play. Water beside the hole gives a wide range.
 - **Green** gives the distance from each target to the front, middle and back of the green.
+- **Green size** is the approximate length and width of the green, seen from where you approach.
 - **Elevation change** is positive when the green is higher.
 
 The colours are pale green for fairway, mid green for rough, bright green for the green, dark green for trees, sand for
@@ -187,7 +207,7 @@ Each button makes two PDFs in the course's `exports` folder:
 
 Check with the organisers which book the rules of your competition allow.
 
-To export the books of every course without opening the app, run `swift run BirdieBook --export`.
+To export the books of every course without opening the app, run `swift run -c release BirdieBook --export`.
 
 ## Your files
 
@@ -196,7 +216,7 @@ them in `courses` in the `birdiebook` folder. To switch, move the course folders
 
 | File | Contents |
 |---|---|
-| `course.json` | Your shapes, tees, targets and notes. Back this up |
+| `course.json` | Your shapes, tees, targets, measurements and notes. Back this up |
 | `tiles` | The elevation files you downloaded |
 | `terrain.bin`, `terrain.hdr`, `terrain_credit.txt` | Made by `prepare_terrain.sh` |
 | `exports` | Your PDFs |

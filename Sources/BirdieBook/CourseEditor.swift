@@ -14,6 +14,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
     case woods = "Woods"
     case target = "Target"
     case shotPlan = "Shots (S)"
+    case measurement = "Measure (M)"
 
     var id: Self { self }
 
@@ -28,8 +29,11 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .water: .water
         case .woods: .woods
         case .shotPlan: .shotPlan
+        case .measurement: .measurement
         }
     }
+
+    var canFindEdge: Bool { drawnShapeKind.map(ColourOutline.canFind) ?? false }
 }
 
 enum VisiblePage: String, CaseIterable {
@@ -56,6 +60,18 @@ final class CourseEditor: ObservableObject {
     @Published private(set) var pointsBeingDrawn: [GeographicPoint] = []
     @Published private(set) var visiblePage = VisiblePage.map
     @Published var selectedShapeID: UUID?
+    /// Bunkers, greens and water are outlined from one click inside them, instead of a click at every point.
+    @Published var findsEdges = UserDefaults.standard.object(forKey: CourseEditor.findsEdgesKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(findsEdges, forKey: Self.findsEdgesKey)
+            stopFindingEdge()
+        }
+    }
+    /// The edge that was found by colour and can still be made larger or smaller. Its points are those being drawn.
+    @Published private(set) var colourOutline: ColourOutline?
+    @Published private(set) var edgeTolerance = Double(ColourOutline.middleLevel)
+    @Published private(set) var isFindingEdge = false
+    private var edgeTask: Task<Void, Never>?
     @Published private(set) var isImporting = false
     @Published private(set) var isExporting = false
     @Published var message: String?
@@ -68,6 +84,7 @@ final class CourseEditor: ObservableObject {
     private var isSavingAllowed = false
     private var isDragging = false
 
+    private static let findsEdgesKey = "findsEdges"
     private static let lastCourseKey = "lastCourseName"
 
     init() {
@@ -218,6 +235,11 @@ final class CourseEditor: ObservableObject {
         save()
     }
 
+    func setPrintsMeasurements(_ printsMeasurements: Bool) {
+        course.printsMeasurements = printsMeasurements
+        save()
+    }
+
     func setPar(_ par: Int) { changeHole { $0.par = par } }
 
     func setLabelOfSelectedShape(_ label: String) {
@@ -233,7 +255,10 @@ final class CourseEditor: ObservableObject {
 
     /// Takes back the last clicked point while drawing, otherwise the last change to the course.
     func undo() {
-        if !pointsBeingDrawn.isEmpty {
+        if colourOutline != nil {
+            stopFindingEdge()
+            pointsBeingDrawn = []
+        } else if !pointsBeingDrawn.isEmpty {
             pointsBeingDrawn.removeLast()
         } else if var previous = undoHistory.popLast() {
             selectHole(previous.holeNumber)
@@ -299,13 +324,73 @@ final class CourseEditor: ObservableObject {
             selectedShapeID = target.id
         case .tree: // The tool stays active, so that a row of trees takes one click each.
             changeHole { $0.shapes.append(CourseShape(kind: .tree, points: [point])) }
+        case .measurement: // Stays active too. The new line is selected, so that its ends can be dragged.
+            pointsBeingDrawn.append(point)
+            selectedShapeID = nil
+            guard pointsBeingDrawn.count == 2 else { return }
+            let measurement = CourseShape(kind: .measurement, points: pointsBeingDrawn)
+            pointsBeingDrawn = []
+            changeHole { $0.shapes.append(measurement) }
+            selectedShapeID = measurement.id
+        case .bunker, .green, .water:
+            // Points already clicked one by one are never replaced.
+            if findsEdges, pointsBeingDrawn.isEmpty || colourOutline != nil { findEdge(around: point) } else { pointsBeingDrawn.append(point) }
         default:
             pointsBeingDrawn.append(point)
         }
     }
 
+    // MARK: Finding edges
+
+    private func findEdge(around place: GeographicPoint) {
+        guard let kind = activeTool.drawnShapeKind, let area = ColourOutline.photoArea(for: kind, around: place) else { return }
+        stopFindingEdge()
+        pointsBeingDrawn = []
+        isFindingEdge = true
+        edgeTask = Task {
+            do {
+                let photo = try await SatelliteImage.load(area)
+                let found = await Task.detached { () -> (outline: ColourOutline, level: Int, points: [GeographicPoint])? in
+                    guard let outline = ColourOutline(kind: kind, start: place, photo: photo) else { return nil }
+                    let level = outline.bestLevel() ?? ColourOutline.middleLevel
+                    return (outline, level, outline.points(at: level) ?? [])
+                }.value
+                guard !Task.isCancelled else { return }
+                isFindingEdge = false
+                guard let found else {
+                    message = "The satellite image could not be read."
+                    return
+                }
+                colourOutline = found.outline
+                edgeTolerance = Double(found.level)
+                pointsBeingDrawn = found.points
+            } catch {
+                guard !Task.isCancelled else { return }
+                isFindingEdge = false
+                message = "The satellite image could not be loaded.\n\n\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func setEdgeTolerance(_ tolerance: Double) {
+        guard let colourOutline, Int(tolerance) != Int(edgeTolerance) else { return }
+        edgeTolerance = tolerance
+        edgeTask?.cancel()
+        edgeTask = Task {
+            let points = await Task.detached { Task.isCancelled ? nil : colourOutline.points(at: Int(tolerance)) }.value
+            if !Task.isCancelled { pointsBeingDrawn = points ?? [] }
+        }
+    }
+
+    private func stopFindingEdge() {
+        edgeTask?.cancel()
+        colourOutline = nil
+        isFindingEdge = false
+    }
+
     /// Keeps the shape being drawn if it has enough points, otherwise drops it.
     func finishDrawing() {
+        stopFindingEdge()
         defer { pointsBeingDrawn = [] }
         guard let kind = activeTool.drawnShapeKind, pointsBeingDrawn.count >= kind.minimumPointCount else { return }
         let newShape = CourseShape(kind: kind, points: pointsBeingDrawn)
@@ -319,6 +404,7 @@ final class CourseEditor: ObservableObject {
     }
 
     func cancelDrawing() {
+        stopFindingEdge()
         pointsBeingDrawn = []
         activeTool = .select
         selectedShapeID = nil
@@ -380,6 +466,10 @@ final class CourseEditor: ObservableObject {
             shape.kind == .tree && metrePoints(shape).contains { distanceBetween($0, .zero) < CourseShape.treeCrownRadius }
         }) { return tree }
 
+        if let measurement = hole.shapes.first(where: { shape in
+            shape.kind == .measurement && Polyline(points: metrePoints(shape)).distance(to: .zero) < 3
+        }) { return measurement }
+
         if let shotPlan = hole.firstShape(ofKind: .shotPlan), let myTee = hole.myTee,
            Polyline(points: [projection.metres(from: myTee)] + metrePoints(shotPlan)).distance(to: .zero) < 3 { return shotPlan }
 
@@ -398,6 +488,8 @@ final class CourseEditor: ObservableObject {
 
     /// Returns true when the key was used. Keys typed into a text field are left alone.
     func handleKeyDown(_ event: NSEvent) -> Bool {
+        // Keys pressed in the settings window are not meant for the map.
+        guard event.window?.identifier?.rawValue.contains("Settings") != true else { return false }
         guard event.window?.attachedSheet == nil, event.window?.sheetParent == nil, !(event.window?.firstResponder is NSText) else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control])
         let character = event.charactersIgnoringModifiers?.lowercased()
@@ -412,10 +504,15 @@ final class CourseEditor: ObservableObject {
             selectTool(.bunker)
         case "s":
             selectTool(.shotPlan)
+        case "m":
+            selectTool(.measurement)
         case "t":
             selectTool(.tree)
         case "\r", "\u{3}":
-            if activeTool == .tree { selectTool(.select) }
+            if activeTool == .tree || activeTool == .measurement {
+                selectTool(.select)
+                return true
+            }
             guard activeTool.drawnShapeKind != nil else { return false }
             finishDrawing()
         case "\u{1B}":

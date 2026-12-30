@@ -20,6 +20,7 @@ extension CourseShapeKind {
         case .water: .blue
         case .target: .red
         case .shotPlan: .cyan
+        case .measurement: .pink
         case .tree, .woods: Color(red: 0.55, green: 0.9, blue: 0.2)
         }
     }
@@ -27,6 +28,7 @@ extension CourseShapeKind {
 
 struct CourseMapView: View {
     @ObservedObject var editor: CourseEditor
+    @AppStorage(SettingsView.showsGreenSizeKey) private var showsGreenSize = true
     @State private var cameraPosition = MapCameraPosition.automatic
     /// Changes whenever the camera moves, so that the drag handles are placed again.
     @State private var visibleRegion: MKCoordinateRegion?
@@ -41,6 +43,8 @@ struct CourseMapView: View {
             Map(position: $cameraPosition, bounds: MapCameraBounds(minimumDistance: 60)) {
                 ForEach(editor.hole.shapes) { shape in mapContent(for: shape) }
                 shotDistances
+                measuredDistances
+                greenSize
                 drawingInProgress
             }
             .mapStyle(.imagery)
@@ -87,7 +91,7 @@ struct CourseMapView: View {
         case .shotPlan:
             MapPolyline(coordinates: [editor.hole.myTee?.coordinate].compactMap { $0 } + coordinates)
                 .stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
-        case .centreline:
+        case .centreline, .measurement:
             MapPolyline(coordinates: coordinates).stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
         default:
             MapPolygon(coordinates: coordinates)
@@ -113,6 +117,34 @@ struct CourseMapView: View {
                 }
             }
         }
+    }
+
+    @MapContentBuilder
+    private var measuredDistances: some MapContent {
+        ForEach(editor.hole.shapes.filter { $0.kind == .measurement }) { shape in
+            let start = shape.points[0], end = shape.points[1]
+            Annotation("", coordinate: CLLocationCoordinate2D(latitude: (start.latitude + end.latitude) / 2,
+                                                             longitude: (start.longitude + end.longitude) / 2)) {
+                mapLabel(String(format: "%.0f m", shape.length))
+            }
+        }
+    }
+
+    /// Beside the green, so that the green itself stays visible.
+    @MapContentBuilder
+    private var greenSize: some MapContent {
+        if showsGreenSize, let size = GreenSize(of: editor.hole),
+           let east = editor.hole.firstShape(ofKind: .green)?.points.max(by: { $0.longitude < $1.longitude }) {
+            Annotation("", coordinate: east.coordinate, anchor: .leading) {
+                mapLabel(size.text).padding(.leading, 10)
+            }
+        }
+    }
+
+    private func mapLabel(_ text: String) -> some View {
+        Text(text).font(.caption.bold()).padding(.horizontal, 5).padding(.vertical, 2)
+            .foregroundStyle(.white).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 5))
+            .allowsHitTesting(false)
     }
 
     private var shotPlanMeasurements: HoleMeasurements? {
@@ -144,7 +176,7 @@ struct CourseMapView: View {
     /// Handles sit above the map instead of inside it, so dragging one does not pan the map.
     @ViewBuilder
     private func dragHandles(_ mapProxy: MapProxy) -> some View {
-        ForEach(Array(editor.pointsBeingDrawn.enumerated()), id: \.offset) { pointIndex, point in
+        ForEach(Array((hidesDrawnPoints(mapProxy) ? [] : editor.pointsBeingDrawn).enumerated()), id: \.offset) { pointIndex, point in
             handle(for: .drawnPoint(pointIndex: pointIndex), at: point, mapProxy) {
                 Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
             }
@@ -168,6 +200,14 @@ struct CourseMapView: View {
             }
             .allowsHitTesting(editor.activeTool == .select || editor.activeTool == .shotPlan)
         }
+    }
+
+    /// The many points of an edge found by colour would cover that edge until the map is zoomed in far enough.
+    private func hidesDrawnPoints(_ mapProxy: MapProxy) -> Bool {
+        guard editor.colourOutline != nil else { return false }
+        let positions = editor.pointsBeingDrawn.compactMap { mapProxy.convert($0.coordinate, to: Self.mapSpace) }
+        let length = Polygon(points: positions).edges.reduce(0) { $0 + distanceBetween($1.start, $1.end) }
+        return length < 18 * Double(positions.count)
     }
 
     /// The selected shape, and always the shot plan, so that shots can be tried out without selecting the line first.
@@ -197,6 +237,10 @@ struct CourseMapView: View {
 
     /// The shot that lands on a point and the one that leaves it, or the distance left to the green after the last shot.
     private func distances(at point: DraggablePoint) -> [String]? {
+        if case let .shapePoint(shapeID, _) = point,
+           let measurement = editor.hole.shapes.first(where: { $0.id == shapeID && $0.kind == .measurement }) {
+            return [String(format: "%.0f m", measurement.length)]
+        }
         guard let measurements = shotPlanMeasurements else { return nil }
         let landedShotCount: Int
         switch point {
@@ -225,7 +269,7 @@ struct CourseMapView: View {
 
     /// Dots halfway between points. Clicking one adds a point there. They are hidden where points are close together.
     private func addPointDots(for shape: CourseShape, _ mapProxy: MapProxy) -> some View {
-        let segmentCount = shape.kind.isSinglePoint ? 0 : (shape.kind.isPolygon ? shape.points.count : shape.points.count - 1)
+        let segmentCount = shape.kind.isSinglePoint || shape.kind == .measurement ? 0 : (shape.kind.isPolygon ? shape.points.count : shape.points.count - 1)
         return ForEach(0..<segmentCount, id: \.self) { index in
             let start = shape.points[index], end = shape.points[(index + 1) % shape.points.count]
             let middle = GeographicPoint(latitude: (start.latitude + end.latitude) / 2, longitude: (start.longitude + end.longitude) / 2)

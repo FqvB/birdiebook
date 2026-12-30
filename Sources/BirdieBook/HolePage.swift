@@ -5,12 +5,14 @@ enum HolePage {
     private static let contentWidth = BookPage.size.width - 2 * margin
     private static let drawingArea = CGRect(x: margin, y: 152, width: 158, height: 296)
 
+    private static let measurementColour = NSColor(red: 0.75, green: 0.1, blue: 0.45, alpha: 1)
+
     static func draw(_ hole: GolfHole, terrain: Terrain?, printsCompass: Bool, satelliteImage: SatelliteImage?, in context: CGContext) {
         let measurements = HoleMeasurements(hole: hole, terrain: terrain)
         drawHeader(hole, length: measurements?.length, in: context)
         if let measurements {
             drawHole(hole, measurements, printsCompass: printsCompass, satelliteImage: satelliteImage, in: context)
-            drawTables(measurements, in: context)
+            drawTables(measurements, greenSize: GreenSize(of: hole), in: context)
         }
         drawNotes(hole.notes, in: context)
     }
@@ -98,6 +100,13 @@ enum HolePage {
             context.setFillColor(ink.cgColor)
             context.fillEllipse(in: CGRect(x: position.x - 2, y: position.y - 2, width: 4, height: 4))
         }
+        let measuredLines = hole.shapes.filter { $0.kind == .measurement }
+        for shape in measuredLines {
+            let ends = shape.points.map { pagePosition(projection.metres(from: $0)) }
+            PageDrawing.drawLine(from: ends[0], to: ends[1], width: 0.8, colour: measurementColour, in: context)
+            context.setFillColor(measurementColour.cgColor)
+            for end in ends { context.fillEllipse(in: CGRect(x: end.x - 1.5, y: end.y - 1.5, width: 3, height: 3)) }
+        }
         for shot in measurements.shots {
             let start = pagePosition(shot.start), end = pagePosition(shot.end)
             PageDrawing.drawLine(from: start, to: end, width: 1, colour: ink, in: context)
@@ -132,6 +141,11 @@ enum HolePage {
                 PageDrawing.drawLabel(hazard.name, centredAt: labelPosition, fontSize: 7, in: context)
             }
         }
+        for shape in measuredLines {
+            let ends = shape.points.map { pagePosition(projection.metres(from: $0)) }
+            PageDrawing.drawLabel(metresText(shape.length), centredAt: CGPoint(x: (ends[0].x + ends[1].x) / 2, y: (ends[0].y + ends[1].y) / 2),
+                                  fontSize: 7, colour: measurementColour, in: context)
+        }
         if printsCompass {
             // Points along the lines count too, because the middle of a long straight can pass close to a corner.
             let playingLine = [layout.start] + (measurements.centreline?.points ?? []) + measurements.shots.map(\.end) + [layout.end]
@@ -143,6 +157,7 @@ enum HolePage {
                 }
             }
             let labelledPoints = measurements.hazards.map(\.polygon.centroid) + measurements.targets.map(\.position)
+                + measuredLines.flatMap(\.points).map(projection.metres)
             PageDrawing.drawCompass(north: layout.orientation.rotated(CGPoint(x: 0, y: 1)), in: drawingArea,
                                     awayFrom: (pointsAlongLine + labelledPoints).map(pagePosition), ink: ink, context: context)
         }
@@ -151,7 +166,7 @@ enum HolePage {
 
     // MARK: Tables
 
-    private static func drawTables(_ measurements: HoleMeasurements, in context: CGContext) {
+    private static func drawTables(_ measurements: HoleMeasurements, greenSize: GreenSize?, in context: CGContext) {
         enum Row {
             case heading(String, columns: [String])
             case values(String, columns: [String])
@@ -182,6 +197,12 @@ enum HolePage {
                 rows.append(.values(target.label, columns: []))
                 rows.append(.values("", columns: [target.green?.front, target.green?.middle, target.green?.back].map(metresText)))
             }
+            rows.append(.space)
+        }
+        if let greenSize {
+            rows.append(.heading("Green size", columns: []))
+            rows.append(.values("Length", columns: [String(format: "≈ %.0f m", greenSize.length)]))
+            rows.append(.values("Width", columns: [String(format: "≈ %.0f m", greenSize.width)]))
             rows.append(.space)
         }
         rows.append(.heading("Elevation change", columns: []))

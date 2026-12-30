@@ -63,9 +63,9 @@ enum Book: String, CaseIterable {
         switch self {
         case .tournament:
             [.cover(courseName: courseName, title: rawValue)]
-                + course.holes.flatMap { [.hole($0, terrain, printsCompass: course.printsCompass), .green($0, terrain, printsCompass: course.printsCompass)] } + [.credits(terrainCredit: terrain?.credit, usesSatelliteImages: course.printsSatelliteImages)]
+                + course.holes.flatMap { [.hole(course.printedVersion(of: $0), terrain, printsCompass: course.printsCompass), .green($0, terrain, printsCompass: course.printsCompass)] } + [.credits(terrainCredit: terrain?.credit, usesSatelliteImages: course.printsSatelliteImages)]
         case .course:
-            course.holes.map { .hole($0, terrain, printsCompass: course.printsCompass) } + [.credits(terrainCredit: terrain?.credit, usesSatelliteImages: course.printsSatelliteImages)]
+            course.holes.map { .hole(course.printedVersion(of: $0), terrain, printsCompass: course.printsCompass) } + [.credits(terrainCredit: terrain?.credit, usesSatelliteImages: course.printsSatelliteImages)]
         }
     }
 

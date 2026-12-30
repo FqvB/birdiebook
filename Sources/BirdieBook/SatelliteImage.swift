@@ -7,7 +7,7 @@ struct SatelliteArea: Hashable {
 }
 
 /// An Apple Maps photo and where three of its points are on the ground, so that it can be turned and scaled to fit a page.
-struct SatelliteImage {
+struct SatelliteImage: @unchecked Sendable {
     private let image: CGImage
     private let size: CGSize
     private let references: [(ground: GeographicPoint, image: CGPoint)]
@@ -44,13 +44,44 @@ struct SatelliteImage {
         return satelliteImage
     }
 
-    func draw(in context: CGContext, pagePosition: (GeographicPoint) -> CGPoint) {
-        func transform(_ points: [CGPoint]) -> CGAffineTransform {
-            CGAffineTransform(a: points[1].x - points[0].x, b: points[1].y - points[0].y,
-                              c: points[2].x - points[0].x, d: points[2].y - points[0].y, tx: points[0].x, ty: points[0].y)
+    /// Turns metres on the ground into positions in the photo, in points from its bottom left corner.
+    func transformFromGround(_ projection: LocalMetreProjection) -> CGAffineTransform {
+        Self.transform(references.map { projection.metres(from: $0.ground) }).inverted().concatenating(Self.transform(references.map(\.image)))
+    }
+
+    /// The colours of the photo from the top left, as lightness, green to red and blue to yellow (CIELAB).
+    func pixels() -> (colours: [SIMD3<Float>], width: Int, height: Int, scale: Double)? {
+        let width = image.width, height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        guard let colourSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: colourSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let linear = (0...255).map { value -> Float in
+            let share = Float(value) / 255
+            return share <= 0.04045 ? share / 12.92 : pow((share + 0.055) / 1.055, 2.4)
         }
+        func curve(_ value: Float) -> Float { value > 0.008856 ? cbrtf(value) : 7.787 * value + 16 / 116 }
+        let colours = (0..<width * height).map { index -> SIMD3<Float> in
+            let red = linear[Int(bytes[index * 4])], green = linear[Int(bytes[index * 4 + 1])], blue = linear[Int(bytes[index * 4 + 2])]
+            let x = curve((0.4124 * red + 0.3576 * green + 0.1805 * blue) / 0.9505)
+            let y = curve(0.2126 * red + 0.7152 * green + 0.0722 * blue)
+            let z = curve((0.0193 * red + 0.1192 * green + 0.9505 * blue) / 1.089)
+            return SIMD3(116 * y - 16, 500 * (x - y), 200 * (y - z))
+        }
+        return (colours, width, height, Double(width) / size.width)
+    }
+
+    /// Takes the unit square to three points: its corner, the end of its bottom side and the end of its left side.
+    private static func transform(_ points: [CGPoint]) -> CGAffineTransform {
+        CGAffineTransform(a: points[1].x - points[0].x, b: points[1].y - points[0].y,
+                          c: points[2].x - points[0].x, d: points[2].y - points[0].y, tx: points[0].x, ty: points[0].y)
+    }
+
+    func draw(in context: CGContext, pagePosition: (GeographicPoint) -> CGPoint) {
         context.saveGState()
-        context.concatenate(transform(references.map(\.image)).inverted().concatenating(transform(references.map { pagePosition($0.ground) })))
+        context.concatenate(Self.transform(references.map(\.image)).inverted()
+            .concatenating(Self.transform(references.map { pagePosition($0.ground) })))
         context.draw(image, in: CGRect(origin: .zero, size: size))
         context.restoreGState()
     }

@@ -9,12 +9,14 @@ enum CourseShapeKind: String, Codable {
     case tee, centreline, fairway, green, bunker, water, target, tree, woods
     /// The landing spots of the planned shots. The first shot starts at my tee, which is not repeated here.
     case shotPlan
+    /// A straight line between two points, for a distance the player wants to know.
+    case measurement
 
     var isSinglePoint: Bool { self == .target || self == .tree }
-    var isPolygon: Bool { self != .centreline && self != .shotPlan && !isSinglePoint }
+    var isPolygon: Bool { self != .centreline && self != .shotPlan && self != .measurement && !isSinglePoint }
     /// Surroundings can reach far beyond the hole, so they do not decide what the map and the page show.
     var isSurroundings: Bool { self == .water || self == .tree || self == .woods }
-    var minimumPointCount: Int { isPolygon ? 3 : (self == .centreline ? 2 : 1) }
+    var minimumPointCount: Int { isPolygon ? 3 : (self == .centreline || self == .measurement ? 2 : 1) }
     /// Drawing a new one of these replaces the old one.
     var isLimitedToOnePerHole: Bool { self == .centreline || self == .green || self == .shotPlan }
 }
@@ -57,6 +59,19 @@ struct GolfCourse: Codable {
     var printsSatelliteImages: Bool {
         get { printsSatelliteImagesSetting ?? false }
         set { printsSatelliteImagesSetting = newValue }
+    }
+    /// Nil, as in older course files, means yes.
+    private var printsMeasurementsSetting: Bool?
+    var printsMeasurements: Bool {
+        get { printsMeasurementsSetting ?? true }
+        set { printsMeasurementsSetting = newValue }
+    }
+
+    /// A hole with only what belongs on its pages.
+    func printedVersion(of hole: GolfHole) -> GolfHole {
+        var hole = hole
+        if !printsMeasurements { hole.shapes.removeAll { $0.kind == .measurement } }
+        return hole
     }
 
     init(holeCount: Int, startingLocation: GeographicPoint? = nil) {
