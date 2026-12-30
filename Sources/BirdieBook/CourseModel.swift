@@ -6,10 +6,13 @@ struct GeographicPoint: Codable, Equatable {
 }
 
 enum CourseShapeKind: String, Codable {
-    case tee, centreline, fairway, green, bunker, water, target
+    case tee, centreline, fairway, green, bunker, water, target, tree, woods
 
-    var isPolygon: Bool { self != .centreline && self != .target }
-    var minimumPointCount: Int { self == .target ? 1 : (self == .centreline ? 2 : 3) }
+    var isSinglePoint: Bool { self == .target || self == .tree }
+    var isPolygon: Bool { self != .centreline && !isSinglePoint }
+    /// Surroundings can reach far beyond the hole, so they do not decide what the map and the page show.
+    var isSurroundings: Bool { self == .water || self == .tree || self == .woods }
+    var minimumPointCount: Int { isSinglePoint ? 1 : (self == .centreline ? 2 : 3) }
     /// A hole has a single centreline and a single green, so drawing a new one replaces the old one.
     var isLimitedToOnePerHole: Bool { self == .centreline || self == .green }
 }
@@ -20,6 +23,9 @@ struct CourseShape: Codable, Identifiable {
     /// Polygons are stored open: the last point is not a repeat of the first.
     var points: [GeographicPoint]
     var label = ""
+
+    /// Trees are drawn as crowns of a typical size, because only their position is known.
+    static let treeCrownRadius = 3.0
 }
 
 struct GolfHole: Codable {

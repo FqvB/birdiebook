@@ -19,6 +19,7 @@ extension CourseShapeKind {
         case .bunker: .orange
         case .water: .blue
         case .target: .red
+        case .tree, .woods: Color(red: 0.55, green: 0.9, blue: 0.2)
         }
     }
 }
@@ -68,6 +69,10 @@ struct CourseMapView: View {
             Annotation(shape.label, coordinate: coordinates[0]) {
                 Image(systemName: "scope").foregroundStyle(.red).allowsHitTesting(false)
             }
+        case .tree:
+            MapCircle(center: coordinates[0], radius: CourseShape.treeCrownRadius)
+                .foregroundStyle(shape.kind.mapColour.opacity(0.45))
+                .stroke(shape.kind.mapColour, lineWidth: isSelected ? 3 : 1)
         case .centreline:
             MapPolyline(coordinates: coordinates).stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
         default:
@@ -123,7 +128,7 @@ struct CourseMapView: View {
 
     /// Dots halfway between points. Clicking one adds a point there. They are hidden where points are close together.
     private func addPointDots(for shape: CourseShape, _ mapProxy: MapProxy) -> some View {
-        let segmentCount = shape.kind == .target ? 0 : (shape.kind.isPolygon ? shape.points.count : shape.points.count - 1)
+        let segmentCount = shape.kind.isSinglePoint ? 0 : (shape.kind.isPolygon ? shape.points.count : shape.points.count - 1)
         return ForEach(0..<segmentCount, id: \.self) { index in
             let start = shape.points[index], end = shape.points[(index + 1) % shape.points.count]
             let middle = GeographicPoint(latitude: (start.latitude + end.latitude) / 2, longitude: (start.longitude + end.longitude) / 2)
@@ -161,7 +166,7 @@ struct CourseMapView: View {
     // MARK: Camera
 
     private func pointsToShow(of hole: GolfHole) -> [GeographicPoint] {
-        hole.shapes.filter { $0.kind != .water }.flatMap(\.points) + [hole.myTee].compactMap { $0 }
+        hole.shapes.filter { !$0.kind.isSurroundings }.flatMap(\.points) + [hole.myTee].compactMap { $0 }
     }
 
     private func zoomToSelectedHole() {

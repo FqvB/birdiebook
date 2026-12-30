@@ -111,8 +111,8 @@ enum HolePage {
         let end = measurements.green?.centroid ?? measurements.centreline?.points.last ?? start
         let orientation = PageOrientation(from: start, towards: end)
 
-        // Water is left out of the fit because a lake can be far larger than the hole. It is clipped instead.
-        let fittedPoints = (hole.shapes.filter { $0.kind != .water }.flatMap(\.points).map(projection.metres) + [start])
+        // Water and trees are left out of the fit because they can reach far beyond the hole. They are clipped instead.
+        let fittedPoints = (hole.shapes.filter { !$0.kind.isSurroundings }.flatMap(\.points).map(projection.metres) + [start])
             .map(orientation.rotated)
         let bounds = boundingBox(of: fittedPoints).insetBy(dx: -5, dy: -5)
         let pointsPerMetre = min(drawingArea.width / bounds.width, drawingArea.height / bounds.height,
@@ -125,7 +125,7 @@ enum HolePage {
 
         context.saveGState()
         context.clip(to: drawingArea)
-        PageDrawing.drawGround(of: hole, in: drawingArea, context: context) { pagePosition(projection.metres(from: $0)) }
+        PageDrawing.drawGround(of: hole, in: drawingArea, pointsPerMetre: pointsPerMetre, context: context) { pagePosition(projection.metres(from: $0)) }
         if let centreline = measurements.centreline {
             context.addPath(PageDrawing.path(through: centreline.points.map(pagePosition), isClosed: false))
             context.setStrokeColor(NSColor.darkGray.cgColor)

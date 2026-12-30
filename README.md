@@ -52,13 +52,18 @@ Choose a hole on the left, then a tool above the map.
 | Select | Click a shape to select it |
 | My tee | Click where you tee off. You can also drag the yellow marker |
 | Centreline | Click from the tee to the middle of the green, with a point at each bend |
-| Fairway, Green, Bunker, Water | Click around the edge |
+| Fairway, Green, Bunker, Water, Woods | Click around the edge |
+| Tree | Click each tree. The tool stays on until you press Return |
 | Target | Click a spot, such as a layup, then type its name on the left |
 
 Press **Return** to finish a line or an outline. A hole has one centreline and one green, so drawing a new one
 replaces the old one.
 
 **To add a bunker quickly:** press **B**, click around the edge and press **Return**.
+
+**To add trees:** press **T** and click each one, or use **Woods** for a dense group. New courses get the trees that
+OpenStreetMap has. For a course without any, choose **Add trees from OpenStreetMap** in the course menu. It often has
+only a few. Everything you don't mark is drawn as rough.
 
 **To correct a shape,** select it, then:
 
@@ -69,6 +74,7 @@ replaces the old one.
 | Key | Action |
 |---|---|
 | B | Start a bunker |
+| T | Start adding trees |
 | Return | Finish the shape |
 | Escape | Cancel the shape |
 | Delete | Delete the selected shape, or the last point while drawing |
@@ -87,6 +93,9 @@ Everything is saved as you work.
   shorter than the distance you would play. Water beside the hole gives a wide range.
 - **Green** gives the distance from each target to the front, middle and back of the green.
 - **Elevation change** is positive when the green is higher.
+
+The colours are pale green for fairway, mid green for rough, bright green for the green, dark green for trees, sand for
+bunkers and blue for water. Single trees are drawn 6 m wide, whatever their real size.
 
 **Green page**
 

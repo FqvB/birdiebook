@@ -50,6 +50,8 @@ struct ContentView: View {
                     if let mapCentre = editor.mapCentre { Task { await editor.importFromOpenStreetMap(near: mapCentre) } }
                 }
                 .disabled(!editor.canImport || editor.visiblePage != .map)
+                Button("Add trees from OpenStreetMap") { Task { await editor.importTrees() } }
+                    .disabled(!editor.canImportTrees)
             }
             .padding(12)
             List(selection: Binding(get: { editor.selectedHoleNumber }, set: { if let number = $0 { editor.selectHole(number) } })) {
@@ -92,6 +94,7 @@ struct ContentView: View {
             : "Drag a point to move it. Zoom in and click a faint dot to add one. Right-click a point to delete it."
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
+        case .tree: "Click each tree. Press Return when you are done."
         default: "Click each point, then press Return to finish. Escape cancels."
         }
     }

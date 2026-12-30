@@ -10,6 +10,8 @@ enum EditorTool: String, CaseIterable, Identifiable {
     case green = "Green"
     case bunker = "Bunker (B)"
     case water = "Water"
+    case tree = "Tree (T)"
+    case woods = "Woods"
     case target = "Target"
 
     var id: Self { self }
@@ -17,12 +19,13 @@ enum EditorTool: String, CaseIterable, Identifiable {
     /// The kind of multi-point shape this tool draws, if any.
     var drawnShapeKind: CourseShapeKind? {
         switch self {
-        case .select, .myTee, .target: nil
+        case .select, .myTee, .target, .tree: nil
         case .centreline: .centreline
         case .fairway: .fairway
         case .green: .green
         case .bunker: .bunker
         case .water: .water
+        case .woods: .woods
         }
     }
 }
@@ -152,6 +155,33 @@ final class CourseEditor: ObservableObject {
     var selectedShape: CourseShape? { hole.shapes.first { $0.id == selectedShapeID } }
     var canUndo: Bool { !pointsBeingDrawn.isEmpty || !undoHistory.isEmpty }
 
+    /// Trees already drawn are never mixed with imported ones.
+    var canImportTrees: Bool {
+        let shapes = course.holes.flatMap(\.shapes)
+        return folder != nil && isSavingAllowed && !isImporting && shapes.contains { $0.kind == .centreline }
+            && !shapes.contains { $0.kind == .tree || $0.kind == .woods }
+    }
+
+    func importTrees() async {
+        guard canImportTrees, let importFolder = folder else { return }
+        isImporting = true
+        defer { isImporting = false }
+        do {
+            let trees = try await OpenStreetMapImport.trees(for: course.holes)
+            guard folder == importFolder else { return }
+            guard !trees.isEmpty else {
+                message = "OpenStreetMap has no trees here. You can add them yourself with the Tree and Woods tools."
+                return
+            }
+            recordUndo()
+            for (holeNumber, shapes) in trees { course.holes[holeNumber - 1].shapes += shapes }
+            save()
+            message = "Added trees to \(trees.count) of \(course.holes.count) holes. OpenStreetMap rarely has all of them, so add what is missing."
+        } catch {
+            message = "The trees could not be imported.\n\n\(error.localizedDescription)"
+        }
+    }
+
     // MARK: Changing the course
 
     private func changeHole(recordingUndo: Bool = true, _ change: (inout GolfHole) -> Void) {
@@ -244,6 +274,8 @@ final class CourseEditor: ObservableObject {
             changeHole { $0.shapes.append(target) }
             activeTool = .select
             selectedShapeID = target.id
+        case .tree: // The tool stays active, so that a row of trees takes one click each.
+            changeHole { $0.shapes.append(CourseShape(kind: .tree, points: [point])) }
         default:
             pointsBeingDrawn.append(point)
         }
@@ -315,6 +347,9 @@ final class CourseEditor: ObservableObject {
         if let target = hole.shapes.first(where: { shape in
             shape.kind == .target && metrePoints(shape).contains { distanceBetween($0, .zero) < 5 }
         }) { return target }
+        if let tree = hole.shapes.first(where: { shape in
+            shape.kind == .tree && metrePoints(shape).contains { distanceBetween($0, .zero) < CourseShape.treeCrownRadius }
+        }) { return tree }
 
         let smallestPolygon = hole.shapes
             .filter { $0.kind.isPolygon && Polygon(points: metrePoints($0)).contains(.zero) }
@@ -343,7 +378,10 @@ final class CourseEditor: ObservableObject {
         switch character {
         case "b":
             selectTool(.bunker)
+        case "t":
+            selectTool(.tree)
         case "\r", "\u{3}":
+            if activeTool == .tree { selectTool(.select) }
             guard activeTool.drawnShapeKind != nil else { return false }
             finishDrawing()
         case "\u{1B}":

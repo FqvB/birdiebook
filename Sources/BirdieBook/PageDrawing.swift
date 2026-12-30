@@ -49,16 +49,19 @@ enum PageDrawing {
     }
 
     private static let groundColours: [(kind: CourseShapeKind, colour: NSColor)] = [
+        (.woods, treeColour),
         (.fairway, NSColor(red: 0.87, green: 0.95, blue: 0.77, alpha: 1)),
         (.water, NSColor(red: 0.62, green: 0.80, blue: 0.93, alpha: 1)),
         (.tee, NSColor(red: 0.80, green: 0.91, blue: 0.68, alpha: 1)),
         (.green, NSColor(red: 0.45, green: 0.77, blue: 0.42, alpha: 1)),
         (.bunker, NSColor(red: 0.98, green: 0.91, blue: 0.67, alpha: 1)),
     ]
+    private static let treeColour = NSColor(red: 0.36, green: 0.55, blue: 0.32, alpha: 1)
     private static let roughColour = NSColor(red: 0.66, green: 0.78, blue: 0.55, alpha: 1)
 
     /// Fills an area with the shapes of a hole. Everything that is not drawn on the map counts as rough.
-    static func drawGround(of hole: GolfHole, in area: CGRect, context: CGContext, pagePosition: (GeographicPoint) -> CGPoint) {
+    static func drawGround(of hole: GolfHole, in area: CGRect, pointsPerMetre: CGFloat, context: CGContext,
+                           pagePosition: (GeographicPoint) -> CGPoint) {
         context.setFillColor(roughColour.cgColor)
         context.fill(area)
         context.setStrokeColor(NSColor.darkGray.cgColor)
@@ -69,6 +72,14 @@ enum PageDrawing {
                 context.addPath(path(through: shape.points.map(pagePosition), isClosed: true))
                 context.drawPath(using: .fillStroke)
             }
+        }
+        // Trees come last because their crowns hang over everything else.
+        let crownRadius = CourseShape.treeCrownRadius * pointsPerMetre
+        context.setFillColor(treeColour.cgColor)
+        for shape in hole.shapes where shape.kind == .tree {
+            let middle = pagePosition(shape.points[0])
+            context.addEllipse(in: CGRect(x: middle.x - crownRadius, y: middle.y - crownRadius, width: 2 * crownRadius, height: 2 * crownRadius))
+            context.drawPath(using: .fillStroke)
         }
     }
 

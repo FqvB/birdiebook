@@ -34,7 +34,7 @@ enum GreenPage {
         }
         context.saveGState()
         context.clip(to: drawingArea)
-        PageDrawing.drawGround(of: hole, in: drawingArea, context: context) { pagePosition(surface.position(of: $0)) }
+        PageDrawing.drawGround(of: hole, in: drawingArea, pointsPerMetre: pointsPerMetre, context: context) { pagePosition(surface.position(of: $0)) }
         drawSlopes(surface, pagePosition, in: context)
         drawFiveMetreGrid(surface, pagePosition, in: context)
         drawContours(surface, pagePosition, in: context)

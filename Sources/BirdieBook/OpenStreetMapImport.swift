@@ -4,6 +4,8 @@ import Foundation
 /// Finds a course in OpenStreetMap and turns its holes, greens, tees, fairways, bunkers and water into shapes.
 enum OpenStreetMapImport {
     private static let searchRadius = 2500.0
+    private static let treeDistanceFromCentreline = 60.0
+    private static let treeSpacingInRows = 7.0
 
     private struct Response: Decodable {
         let elements: [Element]
@@ -16,6 +18,8 @@ enum OpenStreetMapImport {
             let geometry: [Position]?
         }
         let tags: [String: String]?
+        /// The position of a single point, such as a tree.
+        let lat, lon: Double?
         let geometry: [Position]?
         let members: [Member]?
 
@@ -122,7 +126,57 @@ enum OpenStreetMapImport {
                 holes[nearest.number - 1].shapes.append(shape)
             }
         }
+        for (number, trees) in trees(in: elements, beside: chosenHoleLines.mapValues(\.line), projection: projection) {
+            holes[number - 1].shapes += trees
+        }
         return holes
+    }
+
+    /// Trees for a course that already has its hole lines, by hole number.
+    static func trees(for holes: [GolfHole]) async throws -> [Int: [CourseShape]] {
+        let centrelines = holes.compactMap { hole in hole.firstShape(ofKind: .centreline).map { (hole.number, $0.points) } }
+        let points = centrelines.flatMap(\.1)
+        guard !points.isEmpty else { return [:] }
+        let middle = GeographicPoint(latitude: points.map(\.latitude).reduce(0, +) / Double(points.count),
+                                     longitude: points.map(\.longitude).reduce(0, +) / Double(points.count))
+        let projection = LocalMetreProjection(origin: middle)
+        let lines = Dictionary(uniqueKeysWithValues: centrelines.map { ($0.0, Polyline(points: $0.1.map(projection.metres))) })
+        return trees(in: try await download(near: middle), beside: lines, projection: projection)
+    }
+
+    private static func trees(in elements: [Element], beside lines: [Int: Polyline],
+                              projection: LocalMetreProjection) -> [Int: [CourseShape]] {
+        var shapes: [CourseShape] = []
+        for element in elements {
+            switch element.tags?["natural"] ?? element.tags?["landuse"] {
+            case "tree":
+                guard let latitude = element.lat, let longitude = element.lon else { continue }
+                shapes.append(CourseShape(kind: .tree, points: [GeographicPoint(latitude: latitude, longitude: longitude)]))
+            case "tree_row":
+                for (start, end) in element.lines.flatMap({ zip($0, $0.dropFirst()) }) {
+                    let length = distanceBetween(projection.metres(from: start), projection.metres(from: end))
+                    let treeCount = max(1, Int(length / treeSpacingInRows))
+                    shapes += (0..<treeCount).map { index in
+                        let fraction = (Double(index) + 0.5) / Double(treeCount)
+                        return CourseShape(kind: .tree, points: [GeographicPoint(
+                            latitude: start.latitude + fraction * (end.latitude - start.latitude),
+                            longitude: start.longitude + fraction * (end.longitude - start.longitude))])
+                    }
+                }
+            case "wood", "forest":
+                shapes += element.polygons.map { CourseShape(kind: .woods, points: $0) }
+            default:
+                continue
+            }
+        }
+        // Trees between two holes belong to both, as the same shape.
+        return lines.mapValues { line in
+            shapes.filter { shape in
+                let points = shape.points.map(projection.metres)
+                return points.contains { line.distance(to: $0) < treeDistanceFromCentreline }
+                    || (shape.kind == .woods && line.points.contains(where: Polygon(points: points).contains))
+            }
+        }.filter { !$0.value.isEmpty }
     }
 
     private static func distinctiveWords(in name: String) -> Set<String> {
@@ -173,7 +227,8 @@ enum OpenStreetMapImport {
         let query = """
         [out:json][timeout:40];
         (nwr["golf"~"^(hole|green|tee|fairway|bunker|water_hazard|lateral_water_hazard)$"]\(area);
-        nwr["natural"="water"]\(area);
+        nwr["natural"~"^(water|tree|tree_row|wood)$"]\(area);
+        nwr["landuse"="forest"]\(area);
         nwr["leisure"="golf_course"]\(area););
         out geom;
         """
