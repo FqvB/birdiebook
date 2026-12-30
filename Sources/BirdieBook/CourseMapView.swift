@@ -30,6 +30,7 @@ struct CourseMapView: View {
     @State private var cameraPosition = MapCameraPosition.automatic
     /// Changes whenever the camera moves, so that the drag handles are placed again.
     @State private var visibleRegion: MKCoordinateRegion?
+    @State private var currentDrag: (point: DraggablePoint, cursor: CGPoint)?
 
     private static let mapSpace = NamedCoordinateSpace.named("courseMap")
 
@@ -57,6 +58,8 @@ struct CourseMapView: View {
             .coordinateSpace(Self.mapSpace)
             .clipped()
         }
+        // Outside MapReader, because a label inside it can stay on screen after the drag.
+        .overlay { distanceMeter }
         .onAppear(perform: zoomToSelectedHole)
         .onChange(of: editor.selectedHoleNumber) { zoomToSelectedHole() }
         .onChange(of: editor.folder) { zoomToSelectedHole() }
@@ -141,8 +144,8 @@ struct CourseMapView: View {
                 Circle().fill(.white).frame(width: 7, height: 7).position(position).allowsHitTesting(false)
             }
         }
-        if let shape = editor.selectedShape {
-            addPointDots(for: shape, mapProxy)
+        if let shape = editor.selectedShape { addPointDots(for: shape, mapProxy) }
+        ForEach(shapesWithHandles) { shape in
             ForEach(shape.points.indices, id: \.self) { pointIndex in
                 handle(for: .shapePoint(shapeID: shape.id, pointIndex: pointIndex), at: shape.points[pointIndex], mapProxy) {
                     Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
@@ -160,6 +163,56 @@ struct CourseMapView: View {
             }
             .allowsHitTesting(editor.activeTool == .select)
         }
+    }
+
+    /// The selected shape, and always the shot plan, so that shots can be tried out without selecting the line first.
+    private var shapesWithHandles: [CourseShape] {
+        let shotPlan = editor.activeTool == .select ? editor.hole.firstShape(ofKind: .shotPlan) : nil
+        return [editor.selectedShape, shotPlan?.id == editor.selectedShapeID ? nil : shotPlan].compactMap { $0 }
+    }
+
+    /// Follows the cursor while an end of a shot is dragged.
+    @ViewBuilder
+    private var distanceMeter: some View {
+        if let currentDrag, let lines = distances(at: currentDrag.point) {
+            GeometryReader { map in
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(lines, id: \.self) { Text($0) }
+                }
+                .font(.callout.bold().monospacedDigit()).padding(.horizontal, 8).padding(.vertical, 4)
+                .foregroundStyle(.white).background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                .fixedSize()
+                // Above the cursor, or below it at the top of the map, and never past the sides.
+                .position(x: min(max(currentDrag.cursor.x, 100), map.size.width - 100),
+                          y: currentDrag.cursor.y + (currentDrag.cursor.y < 70 ? 45 : -40))
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// The shot that lands on a point and the one that leaves it, or the distance left to the green after the last shot.
+    private func distances(at point: DraggablePoint) -> [String]? {
+        guard let shotPlan = editor.hole.firstShape(ofKind: .shotPlan), let measurements = shotPlanMeasurements,
+              measurements.shots.count == shotPlan.points.count else { return nil }
+        let landedShotCount: Int
+        switch point {
+        case .myTee: landedShotCount = 0
+        case let .shapePoint(shapeID, pointIndex):
+            guard shapeID == shotPlan.id else { return nil }
+            landedShotCount = pointIndex + 1
+        }
+        func text(_ shotIndex: Int) -> String {
+            let carry = measurements.shots[shotIndex].carry
+            return String(format: "Shot %d: %.0f m", shotIndex + 1, carry.flat) + (carry.real.map { String(format: ", real %.0f", $0) } ?? "")
+        }
+        var lines: [String] = []
+        if landedShotCount > 0 { lines.append(text(landedShotCount - 1)) }
+        if landedShotCount < measurements.shots.count {
+            lines.append(text(landedShotCount))
+        } else if let green = measurements.green, let end = measurements.shots.last?.end, !green.contains(end) {
+            lines.append(String(format: "To green: %.0f m", distanceBetween(end, green.centroid)))
+        }
+        return lines
     }
 
     /// Dots halfway between points. Clicking one adds a point there. They are hidden where points are close together.
@@ -191,9 +244,13 @@ struct CourseMapView: View {
                         .onChanged { drag in
                             if let coordinate = mapProxy.convert(drag.location, from: Self.mapSpace) {
                                 editor.drag(draggablePoint, to: GeographicPoint(coordinate))
+                                currentDrag = (draggablePoint, drag.location)
                             }
                         }
-                        .onEnded { _ in editor.endDrag() }
+                        .onEnded { _ in
+                            editor.endDrag()
+                            currentDrag = nil
+                        }
                 )
                 .position(position)
         }

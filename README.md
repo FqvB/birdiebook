@@ -75,7 +75,7 @@ replaces the old one.
 **To add a bunker quickly:** press **B**, click around the edge and press **Return**.
 
 **To plan your shots:** set your tee, press **S**, click where each shot lands and press **Return**. The distances show
-while you draw. Drag a landing point or your tee to try something else.
+while you draw. Afterwards, drag a landing point or your tee to try something else. The distances follow the cursor.
 
 **To add trees:** press **T** and click each one, or use **Woods** for a dense group. New courses get the trees that
 OpenStreetMap has. For a course without any, choose **Add trees from OpenStreetMap** in the course menu. It often has
