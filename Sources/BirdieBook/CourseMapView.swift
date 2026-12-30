@@ -36,7 +36,8 @@ struct CourseMapView: View {
     var body: some View {
         MapReader { mapProxy in
             ZStack {
-                Map(position: $cameraPosition) {
+                // Without a limit of its own, the map stops zooming in at about 290 m from the ground.
+                Map(position: $cameraPosition, bounds: MapCameraBounds(minimumDistance: 60)) {
                     ForEach(editor.hole.shapes) { shape in mapContent(for: shape) }
                     shotDistances
                     drawingInProgress
