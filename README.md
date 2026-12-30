@@ -18,6 +18,20 @@ swift run
 Always run it from the `birdiebook` folder, because your courses are kept there. The first start takes longer while
 the app is built. The map needs an internet connection.
 
+### As a normal app
+
+To open BirdieBook without the terminal, build it once:
+
+```sh
+./build_app.sh
+```
+
+This makes `BirdieBook.app` in the same folder. Double-click it, or drag it to Applications first. If macOS asks whether
+it may use your Documents folder, allow it, or it cannot read your courses.
+
+The app still uses the courses in the `birdiebook` folder, so keep that folder. Run `./build_app.sh` again after
+updating the code or moving the folder.
+
 ## Quick start
 
 1. Open the course menu at the top left and choose **New course…**
