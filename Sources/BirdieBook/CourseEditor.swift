@@ -69,6 +69,8 @@ final class CourseEditor: ObservableObject {
     @Published private(set) var isEditingCourse = false
     /// The way to play the hole that new shots are added to.
     @Published private(set) var activePlayOption = 0
+    /// The first shots of an option that branches off from another one, until it gets a shot of its own.
+    @Published private(set) var branchStart: (letter: String, points: [GeographicPoint])?
     @Published private(set) var treeDiameter = UserDefaults.standard.object(forKey: CourseEditor.treeDiameterKey) as? Double
         ?? CourseShape.typicalTreeDiameter
     static let treeDiameters = 2.0...24.0
@@ -103,6 +105,8 @@ final class CourseEditor: ObservableObject {
     /// Stays false when course.json could not be read, so that a damaged file is never overwritten.
     private var isSavingAllowed = false
     private var isDragging = false
+    /// The same landing spot in other options, which moves along with the one being dragged.
+    private var sharedSpots: [(shapeID: UUID, pointIndex: Int)] = []
 
     private static let findsEdgesKey = "findsEdges"
     private static let treeDiameterKey = "treeDiameter"
@@ -396,6 +400,7 @@ final class CourseEditor: ObservableObject {
     // MARK: Tools
 
     func selectHole(_ number: Int) {
+        branchStart = nil
         finishDrawing()
         selectedShapeID = nil
         activeTool = .select
@@ -415,6 +420,7 @@ final class CourseEditor: ObservableObject {
 
     func selectTool(_ tool: EditorTool) {
         guard isEditingCourse || !tool.editsCourse else { return }
+        branchStart = nil
         finishDrawing()
         let selectedPlan = selectedShape?.kind == .shotPlan ? selectedShape : nil
         selectedShapeID = nil
@@ -441,8 +447,22 @@ final class CourseEditor: ObservableObject {
         return (0..<PlayOption.largestCount).first { index in !playOptions.contains { $0.index == index } }
     }
 
+    /// Starts another option that has its first shots in common with this plan. The next click is where it goes its own way.
+    func branch(from planID: UUID, afterShots shotCount: Int) {
+        guard let plan = hole.shotPlans.first(where: { $0.id == planID }), (1...plan.points.count).contains(shotCount) else { return }
+        if activeTool != .shotPlan { selectTool(.shotPlan) }
+        selectPlayOption(plan.playOption ?? 0)
+        guard let next = nextPlayOption else {
+            message = "This hole already has \(PlayOption.largestCount) options. Delete one to add another."
+            return
+        }
+        selectPlayOption(next)
+        branchStart = (PlayOption(index: plan.playOption ?? 0).letter, Array(plan.points.prefix(shotCount)))
+    }
+
     /// The plan is selected, so that its points can be dragged and it can be named.
     func selectPlayOption(_ index: Int) {
+        branchStart = nil
         activePlayOption = index
         selectedShapeID = activePlan?.id
     }
@@ -458,7 +478,9 @@ final class CourseEditor: ObservableObject {
         if let activePlan, let index = hole.shapes.firstIndex(where: { $0.id == activePlan.id }) {
             changeHole { $0.shapes[index].points.append(point) }
         } else {
-            changeHole { $0.shapes.append(CourseShape(kind: .shotPlan, points: [point], playOption: activePlayOption)) }
+            let points = (branchStart?.points ?? []) + [point]
+            changeHole { $0.shapes.append(CourseShape(kind: .shotPlan, points: points, playOption: activePlayOption)) }
+            branchStart = nil
         }
         selectedShapeID = activePlan?.id
     }
@@ -495,7 +517,9 @@ final class CourseEditor: ObservableObject {
             activeTool = .select
             selectedShapeID = target.id
         case .tree: // The tool stays active, so that a row of trees takes one click each.
-            changeHole { $0.shapes.append(CourseShape(kind: .tree, points: [point], treeDiameter: treeDiameter)) }
+            let tree = CourseShape(kind: .tree, points: [point], treeDiameter: treeDiameter)
+            changeHole { $0.shapes.append(tree) }
+            selectedShapeID = tree.id // So that the slider changes the tree that was just added.
         case .shotPlan:
             addShot(landingAt: point)
         case .measurement: // Stays active too. The new line is selected, so that its ends can be dragged.
@@ -592,6 +616,7 @@ final class CourseEditor: ObservableObject {
     }
 
     func cancelDrawing() {
+        branchStart = nil
         clearDrawing()
         activeTool = .select
         selectedShapeID = nil
@@ -618,12 +643,20 @@ final class CourseEditor: ObservableObject {
         case .myTee:
             course.holes[selectedHoleNumber - 1].myTee = location
         case let .shapePoint(shapeID, pointIndex):
-            changePoints(ofShape: shapeID) { $0[pointIndex] = location }
+            if isStarting { sharedSpots = spotsShared(withPoint: pointIndex, ofShape: shapeID) }
+            for spot in [(shapeID, pointIndex)] + sharedSpots { changePoints(ofShape: spot.0) { $0[spot.1] = location } }
         case let .shapeSide(shapeID, newPointIndex):
             changePoints(ofShape: shapeID) { points in
                 if isStarting { points.insert(location, at: newPointIndex) } else { points[newPointIndex] = location }
             }
         case .drawnPoint, .drawnSide: break
+        }
+    }
+
+    private func spotsShared(withPoint pointIndex: Int, ofShape shapeID: UUID) -> [(shapeID: UUID, pointIndex: Int)] {
+        guard let plan = hole.shotPlans.first(where: { $0.id == shapeID }) else { return [] }
+        return hole.shotPlans.filter { $0.id != shapeID }.flatMap { other in
+            other.points.indices.filter { other.points[$0] == plan.points[pointIndex] }.map { (other.id, $0) }
         }
     }
 
@@ -738,7 +771,9 @@ final class CourseEditor: ObservableObject {
         case "\u{1B}":
             cancelDrawing()
         case "\u{7F}":
-            if activeTool == .shotPlan, let activePlan {
+            if activeTool == .shotPlan, branchStart != nil {
+                selectPlayOption(hole.shotPlans.first?.playOption ?? 0)
+            } else if activeTool == .shotPlan, let activePlan {
                 deletePoint(at: activePlan.points.count - 1, inShape: activePlan.id)
             } else if pointsBeingDrawn.isEmpty {
                 deleteSelectedShape()

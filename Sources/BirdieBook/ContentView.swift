@@ -108,11 +108,11 @@ struct ContentView: View {
             : "Drag a point to move it. Drag a side to add a point. Shift-click a point to delete it."
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
-        case .shotPlan: "Click where the next shot lands. Drag a point to move it. Add an option for another way to play the hole."
+        case .shotPlan: "Click where the next shot lands. Drag a landing spot to move it, or click one to branch off with another option from there."
         case .measurement: "Click two points to measure between them, as often as you like. Press Return when you are done."
         case .bunker, .green, .water: edgeInstructions
         case .teeBox: "Click around a tee box, then press Return. Add as many as you like, and press Return again when you are done."
-        case .tree: "Set the size, then click each tree. Press Return when you are done."
+        case .tree: "Click each tree. The slider changes the last one and sets the size of the next. Press Return when you are done."
         default: "Click each point, then press Return to finish. Escape cancels."
         }
     }
@@ -196,9 +196,23 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
         }
-        Button("Add option", systemImage: "plus") { if let next = editor.nextPlayOption { editor.selectPlayOption(next) } }
-            .disabled(editor.nextPlayOption == nil)
-            .help("Plan another way to play this hole")
+        Menu("Add option", systemImage: "plus") {
+            Button("From the tee") { if let next = editor.nextPlayOption { editor.selectPlayOption(next) } }
+            if let plan = editor.activePlan {
+                ForEach(plan.points.indices, id: \.self) { index in
+                    Button("After shot \(index + 1) of \(PlayOption(index: editor.activePlayOption).letter)") {
+                        editor.branch(from: plan.id, afterShots: index + 1)
+                    }
+                }
+            }
+        }
+        .fixedSize()
+        .disabled(editor.nextPlayOption == nil)
+        .help("Plan another way to play this hole. You can also click a landing spot to branch off there.")
+        if let branchStart = editor.branchStart {
+            Text("\(PlayOption(index: editor.activePlayOption).letter) branches off after shot \(branchStart.points.count) of \(branchStart.letter)."
+                + " Click where it lands next.")
+        }
         if let plan = editor.selectedShape, plan.kind == .shotPlan {
             TextField("Name", text: Binding(get: { plan.label }, set: editor.setLabelOfSelectedShape), prompt: Text("Name, such as On in 2"))
                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 170).id(plan.id)

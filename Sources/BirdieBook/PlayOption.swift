@@ -16,6 +16,6 @@ struct PlayOption {
         [NSColor(red: 0.05, green: 0.30, blue: 0.75, alpha: 1), NSColor(red: 0.80, green: 0.25, blue: 0, alpha: 1),
          NSColor(red: 0.50, green: 0.10, blue: 0.60, alpha: 1), NSColor(red: 0.35, green: 0.25, blue: 0.05, alpha: 1)][index % 4]
     }
-    /// Lengths of dashes and gaps. Where options share a shot, the colour of the first one shows through the gaps.
+    /// Lengths of dashes and gaps. A shot that options share is one plain line instead.
     var dashes: [CGFloat] { [[], [6, 5], [2, 4], [10, 4, 2, 4]][index % 4] }
 }

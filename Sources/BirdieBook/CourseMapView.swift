@@ -42,6 +42,7 @@ struct CourseMapView: View {
             // Without a limit of its own, the map stops zooming in at about 290 m from the ground.
             Map(position: $cameraPosition, bounds: MapCameraBounds(minimumDistance: 60)) {
                 ForEach(editor.hole.shapes) { shape in mapContent(for: shape) }
+                shotLines
                 shotDistances
                 measuredDistances
                 greenSize
@@ -89,16 +90,34 @@ struct CourseMapView: View {
             MapCircle(center: coordinates[0], radius: shape.treeCrownRadius)
                 .foregroundStyle(shape.kind.mapColour.opacity(0.45))
                 .stroke(shape.kind.mapColour, lineWidth: isSelected ? 3 : 1)
-        case .shotPlan:
-            MapPolyline(coordinates: [editor.hole.myTee?.coordinate].compactMap { $0 } + coordinates)
-                .stroke(Color(PlayOption(index: shape.playOption ?? 0).brightColour),
-                        style: StrokeStyle(lineWidth: isSelected ? 4 : 3, dash: PlayOption(index: shape.playOption ?? 0).dashes.map { $0 * 1.5 }))
+        case .shotPlan: EmptyMapContent() // Drawn shot by shot, because options can share some.
         case .centreline, .measurement:
             MapPolyline(coordinates: coordinates).stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
         default:
             MapPolygon(coordinates: coordinates)
                 .foregroundStyle(shape.kind.mapColour.opacity(0.2))
                 .stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
+        }
+    }
+
+    /// Each option in its own colour. The shots they have in common are one white line, from which they branch off.
+    @MapContentBuilder
+    private var shotLines: some MapContent {
+        if let measurements = shotPlanMeasurements {
+            let selectedLetter = measurements.plans.first { $0.id == editor.selectedShapeID }?.option.letter
+            ForEach(Array(measurements.labelledShots.enumerated()), id: \.offset) { _, item in
+                let isShared = item.options.count > 1
+                let isSelected = item.options.contains { $0.letter == selectedLetter }
+                MapPolyline(coordinates: [item.shot.start, item.shot.end].map { measurements.projection.geographicPoint(fromMetres: $0).coordinate })
+                    .stroke(isShared ? .white : Color(item.options[0].brightColour),
+                            style: StrokeStyle(lineWidth: isSelected ? 4 : 3, dash: isShared ? [] : item.options[0].dashes.map { $0 * 1.5 }))
+            }
+        }
+        if let branchStart = editor.branchStart, let spot = branchStart.points.last {
+            Annotation("", coordinate: spot.coordinate) {
+                Circle().stroke(Color(PlayOption(index: editor.activePlayOption).brightColour), lineWidth: 4).frame(width: 22, height: 22)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -188,7 +207,9 @@ struct CourseMapView: View {
         }
         ForEach(shapesWithHandles) { shape in
             ForEach(shape.points.indices, id: \.self) { pointIndex in
-                pointHandle(for: .shapePoint(shapeID: shape.id, pointIndex: pointIndex), at: shape.points[pointIndex], mapProxy) {
+                pointHandle(for: .shapePoint(shapeID: shape.id, pointIndex: pointIndex), at: shape.points[pointIndex], mapProxy,
+                            size: shape.kind == .tree ? 5 : 10, // A larger dot would hide a small tree.
+                            branch: shape.kind == .shotPlan ? { editor.branch(from: shape.id, afterShots: pointIndex + 1) } : nil) {
                     editor.deletePoint(at: pointIndex, inShape: shape.id)
                 }
             }
@@ -310,11 +331,17 @@ struct CourseMapView: View {
         }
     }
 
-    private func pointHandle(for draggablePoint: DraggablePoint, at point: GeographicPoint, _ mapProxy: MapProxy,
-                             delete: @escaping () -> Void) -> some View {
+    private func pointHandle(for draggablePoint: DraggablePoint, at point: GeographicPoint, _ mapProxy: MapProxy, size: CGFloat = 10,
+                             branch: (() -> Void)? = nil, delete: @escaping () -> Void) -> some View {
         handle(for: draggablePoint, at: point, mapProxy) {
-            Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
-                .contextMenu { Button("Delete point", action: delete) }
+            Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: size, height: size)
+                .contextMenu {
+                    if let branch { Button("Branch off from here", action: branch) }
+                    Button("Delete point", action: delete)
+                }
+                .help(branch != nil && editor.activeTool == .shotPlan ? "Click to branch off from here. Drag to move." : "")
+        } onClick: {
+            if editor.activeTool == .shotPlan { branch?() }
         } onShiftClick: {
             delete()
         }
@@ -322,13 +349,18 @@ struct CourseMapView: View {
 
     @ViewBuilder
     private func handle(for draggablePoint: DraggablePoint, at point: GeographicPoint, _ mapProxy: MapProxy,
-                        @ViewBuilder content: () -> some View, onShiftClick: @escaping () -> Void = {}) -> some View {
+                        @ViewBuilder content: () -> some View, onClick: @escaping () -> Void = {},
+                        onShiftClick: @escaping () -> Void = {}) -> some View {
         if let position = mapProxy.convert(point.coordinate, to: Self.mapSpace) {
             content()
                 .padding(4) // Makes small dots easier to grab.
                 .contentShape(Circle())
                 .gesture(dragGesture(for: draggablePoint, mapProxy))
                 .simultaneousGesture(TapGesture().modifiers(.shift).onEnded(onShiftClick))
+                .simultaneousGesture(TapGesture().onEnded {
+                    // This gesture also takes clicks with a key held down.
+                    if NSApp.currentEvent?.modifierFlags.contains(.shift) != true { onClick() }
+                })
                 .position(position)
         }
     }

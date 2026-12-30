@@ -112,15 +112,21 @@ The map shows the approximate length and width of the green beside it, seen from
 later, press **S** again and carry on from the last one. **Delete** takes back the last shot. Drag a landing point or your
 tee at any time to try something else. The distances follow the cursor.
 
-**To plan another way to play the hole,** such as going for a par 5 in two or laying up, press **Add option** and click its
-shots. You can have up to four, each with its own colour, letter and line pattern. Type a name for it, such as `On in 2`.
-Click close to where another option lands to use exactly the same spot. Press a letter to go back to that option.
+**To plan another way to play the hole,** such as going for a par 5 in two or laying up, make another option. You can have
+up to four, each with its own colour, letter and line pattern. Type a name for it, such as `On in 2`.
+
+- **Same first shot, then different:** click the landing spot where the options split, then click where the new one lands
+  next. The shots they share become one white line marked `AB`, and dragging a shared spot moves it for both.
+- **Different from the tee:** choose **Add option**, then **From the tee**.
+
+**Add option** also lists every shot you can branch off after. Press a letter to go back to that option.
 
 **To add trees:** turn on **Edit course**, press **T**, set the size with the slider and click each one, or use **Woods** for a dense group. New courses get the trees that
 OpenStreetMap has. For a course without any, choose **Add trees from OpenStreetMap** in the course menu. It often has
 only a few. Everything you don't mark is drawn as rough.
 
-To change the size of a tree later, select it and move the slider.
+The slider changes the tree you just added, and sets the size of the next ones. To change another tree, use **Select** and
+click it first.
 
 **To correct a shape,** turn on **Edit course** and select it, then:
 
@@ -172,7 +178,9 @@ its own choice.
 
 **Hole page**
 
-- **Shots** lists each shot in your plan. With several options, each has its colour and letter, also on the drawing:
+- **Names and distances on the drawing** are never on top of a fairway, green, bunker, water or tree. If there is no room right
+  beside what they belong to, a thin line leads to it.
+- **Shots** lists each shot in your plan. With several options, each has its colour and letter, also on the drawing. Shots they share are one plain line:
   - **Distance** is how far it is on the map.
   - **Necessary flat** is how far the shot would have to carry on flat ground. It adds 1 m for every metre the landing spot
     is higher than the start, and takes off 1 m for every metre it is lower. This is a common rule of thumb. It does not

@@ -50,17 +50,27 @@ enum PageDrawing {
 
     /// Draws the compass in the corner of an area that is farthest from the points to keep clear.
     static func drawCompass(north: CGPoint, in area: CGRect, awayFrom points: [CGPoint], ink: NSColor, context: CGContext) {
+        CompassRose.draw(at: compassCentre(in: area, awayFrom: points), north: north, ink: ink, in: context)
+    }
+
+    /// `coveredPart` tells how much of a place, from 0 to 1, should rather stay visible.
+    static func compassCentre(in area: CGRect, awayFrom points: [CGPoint], coveredPart: (CGRect) -> CGFloat = { _ in 0 }) -> CGPoint {
         let places = area.insetBy(dx: CompassRose.radius + 2, dy: CompassRose.radius + 2)
         let corners = [CGPoint(x: places.maxX, y: places.maxY), CGPoint(x: places.minX, y: places.maxY),
                        CGPoint(x: places.maxX, y: places.minY), CGPoint(x: places.minX, y: places.minY)]
-        func clearance(_ corner: CGPoint) -> Double { points.map { distanceBetween(corner, $0) }.min() ?? 0 }
-        let centre = corners.max { clearance($0) < clearance($1) } ?? corners[0]
-        CompassRose.draw(at: centre, north: north, ink: ink, in: context)
+        func clearance(_ corner: CGPoint) -> Double {
+            (points.map { distanceBetween(corner, $0) }.min() ?? 0) - 200 * coveredPart(CompassRose.frame(at: corner))
+        }
+        return corners.max { clearance($0) < clearance($1) } ?? corners[0]
+    }
+
+    static func labelWidth(of text: String, fontSize: CGFloat) -> CGFloat {
+        NSAttributedString(string: text, attributes: [.font: font(fontSize, bold: true)]).size().width + 5
     }
 
     /// Small text on a white background, readable on top of lines and photos.
     static func drawLabel(_ text: String, centredAt centre: CGPoint, fontSize: CGFloat, colour: NSColor = .black, in context: CGContext) {
-        let width = NSAttributedString(string: text, attributes: [.font: font(fontSize, bold: true)]).size().width + 5
+        let width = labelWidth(of: text, fontSize: fontSize)
         let background = CGRect(x: centre.x - width / 2, y: centre.y - 5, width: width, height: 10)
         context.addPath(CGPath(roundedRect: background, cornerWidth: 3, cornerHeight: 3, transform: nil))
         context.setFillColor(NSColor.white.cgColor)
@@ -81,7 +91,7 @@ enum PageDrawing {
     private static let roughColour = NSColor(red: 0.66, green: 0.78, blue: 0.55, alpha: 1)
 
     /// Fills an area with the shapes of a hole. Everything that is not drawn on the map counts as rough.
-    /// On a satellite image the shapes become outlines, and trees are left out because the photo shows them.
+    /// On a satellite image the shapes become outlines, and woods are left out because the photo shows them.
     static func drawGround(of hole: GolfHole, in area: CGRect, pointsPerMetre: CGFloat, satelliteImage: SatelliteImage?, context: CGContext,
                            pagePosition: (GeographicPoint) -> CGPoint) {
         context.setFillColor(roughColour.cgColor)
@@ -90,8 +100,8 @@ enum PageDrawing {
             satelliteImage.draw(in: context, pagePosition: pagePosition)
             context.setStrokeColor(NSColor.white.cgColor)
             context.setLineWidth(0.7)
-            for shape in hole.shapes where groundColours.contains(where: { $0.kind == shape.kind }) && shape.kind != .woods {
-                context.addPath(path(through: shape.points.map(pagePosition), isClosed: true))
+            for shape in hole.shapes where shape.kind == .tree || (groundColours.contains { $0.kind == shape.kind } && shape.kind != .woods) {
+                context.addPath(outline(of: shape, pointsPerMetre: pointsPerMetre, pagePosition: pagePosition))
                 context.strokePath()
             }
             return
@@ -108,11 +118,16 @@ enum PageDrawing {
         // Trees come last because their crowns hang over everything else.
         context.setFillColor(treeColour.cgColor)
         for shape in hole.shapes where shape.kind == .tree {
-            let middle = pagePosition(shape.points[0])
-            let crownRadius = shape.treeCrownRadius * pointsPerMetre
-            context.addEllipse(in: CGRect(x: middle.x - crownRadius, y: middle.y - crownRadius, width: 2 * crownRadius, height: 2 * crownRadius))
+            context.addPath(outline(of: shape, pointsPerMetre: pointsPerMetre, pagePosition: pagePosition))
             context.drawPath(using: .fillStroke)
         }
+    }
+
+    /// The edge of a polygon, or the crown of a tree.
+    static func outline(of shape: CourseShape, pointsPerMetre: CGFloat, pagePosition: (GeographicPoint) -> CGPoint) -> CGPath {
+        guard shape.kind == .tree else { return path(through: shape.points.map(pagePosition), isClosed: true) }
+        let middle = pagePosition(shape.points[0]), radius = shape.treeCrownRadius * pointsPerMetre
+        return CGPath(ellipseIn: CGRect(x: middle.x - radius, y: middle.y - radius, width: 2 * radius, height: 2 * radius), transform: nil)
     }
 
     static func path(through points: [CGPoint], isClosed: Bool) -> CGPath {

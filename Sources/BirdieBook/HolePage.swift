@@ -108,72 +108,123 @@ enum HolePage {
             for end in ends { context.fillEllipse(in: CGRect(x: end.x - 1.5, y: end.y - 1.5, width: 3, height: 3)) }
         }
         let hasOptions = measurements.plans.count > 1
-        for plan in measurements.plans {
-            let colour = !hasOptions ? ink : (satelliteImage == nil ? plan.option.darkColour : plan.option.brightColour)
-            context.setLineDash(phase: 0, lengths: hasOptions ? plan.option.dashes : [])
-            for shot in plan.shots {
-                PageDrawing.drawLine(from: pagePosition(shot.start), to: pagePosition(shot.end), width: hasOptions ? 1.4 : 1, colour: colour, in: context)
-            }
+        // The first option lies on top where two cross. Shots that options share come last, in one plain line.
+        for (shot, _, options) in measurements.labelledShots.reversed().sorted(by: { $0.options.count < $1.options.count }) {
+            let isShared = !hasOptions || options.count > 1
+            let colour = isShared ? ink : (satelliteImage == nil ? options[0].darkColour : options[0].brightColour)
+            let end = pagePosition(shot.end)
+            context.setLineDash(phase: 0, lengths: isShared ? [] : options[0].dashes)
+            PageDrawing.drawLine(from: pagePosition(shot.start), to: end, width: hasOptions ? 1.4 : 1, colour: colour, in: context)
             context.setLineDash(phase: 0, lengths: [])
             context.setFillColor(colour.cgColor)
-            for end in plan.shots.map({ pagePosition($0.end) }) {
-                context.fillEllipse(in: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4))
-            }
-        }
-        for (shot, letters, options) in measurements.labelledShots {
-            let start = pagePosition(shot.start), end = pagePosition(shot.end)
-            let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-            PageDrawing.drawLabel([letters, metresText(shot.carry.distance)].filter { !$0.isEmpty }.joined(separator: " "), centredAt: middle,
-                                  fontSize: 7.5, colour: hasOptions && options.count == 1 ? options[0].darkColour : .black, in: context)
+            context.fillEllipse(in: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4))
         }
         for target in measurements.targets {
-            let position = pagePosition(target.position)
             context.setStrokeColor(NSColor.red.cgColor)
             context.setLineWidth(0.8)
-            context.strokeEllipse(in: CGRect(x: position.x - 3, y: position.y - 3, width: 6, height: 6))
-            if satelliteImage == nil {
-                PageDrawing.drawText(target.label, at: CGPoint(x: position.x + 5, y: position.y - 2.5),
-                                     font: PageDrawing.font(7), colour: .red, in: context)
-            } else if !target.label.isEmpty {
-                PageDrawing.drawLabel(target.label, centredAt: CGPoint(x: position.x, y: position.y - 10), fontSize: 7, colour: .red, in: context)
-            }
+            context.strokeEllipse(in: circle(around: pagePosition(target.position)))
         }
-        for hazard in measurements.hazards {
-            var position = pagePosition(hazard.polygon.centroid)
-            let hazardBounds = boundingBox(of: hazard.polygon.points.map(pagePosition))
-            if hazardBounds.width < 16 { position.x = hazardBounds.maxX + 7 } // Beside a small bunker, not on top of it.
-            // A lake's centre can lie outside the drawing, so its name is moved to the edge.
-            let labelPosition = CGPoint(x: min(max(position.x, drawingArea.minX + 7), drawingArea.maxX - 7),
-                                        y: min(max(position.y, drawingArea.minY + 5), drawingArea.maxY - 5))
-            if satelliteImage == nil {
-                PageDrawing.drawText(hazard.name, at: CGPoint(x: labelPosition.x, y: labelPosition.y - 2.5),
-                                     font: PageDrawing.font(7, bold: true), alignment: .centre, in: context)
+        let (labels, compassCentre) = labels(of: hole, measurements, printsCompass: printsCompass, isOnPhoto: satelliteImage != nil)
+        for label in labels {
+            let edge = label.frame.closestPoint(to: label.anchor)
+            guard distanceBetween(edge, label.anchor) > 3 else { continue }
+            PageDrawing.drawLine(from: edge, to: label.anchor, width: 0.5, colour: ink, in: context)
+        }
+        for label in labels {
+            let centre = CGPoint(x: label.frame.midX, y: label.frame.midY)
+            if label.hasBackground {
+                PageDrawing.drawLabel(label.text, centredAt: centre, fontSize: label.fontSize, colour: label.colour, in: context)
             } else {
-                PageDrawing.drawLabel(hazard.name, centredAt: labelPosition, fontSize: 7, in: context)
+                PageDrawing.drawText(label.text, at: CGPoint(x: centre.x, y: centre.y - 2.5), font: PageDrawing.font(label.fontSize, bold: true),
+                                     colour: label.colour, alignment: .centre, in: context)
             }
         }
-        for shape in measuredLines {
-            let ends = shape.points.map { pagePosition(projection.metres(from: $0)) }
-            PageDrawing.drawLabel(metresText(shape.length), centredAt: CGPoint(x: (ends[0].x + ends[1].x) / 2, y: (ends[0].y + ends[1].y) / 2),
-                                  fontSize: 7, colour: measurementColour, in: context)
-        }
-        if printsCompass {
-            // Points along the lines count too, because the middle of a long straight can pass close to a corner.
-            let playingLine = [layout.start] + (measurements.centreline?.points ?? []) + [layout.end]
-            let shotLines = measurements.plans.map { [layout.start] + $0.shots.map(\.end) }
-            var pointsAlongLine: [CGPoint] = []
-            for (first, second) in ([playingLine] + shotLines).flatMap({ Array(zip($0, $0.dropFirst())) }) {
-                for step in 0...20 {
-                    let fraction = Double(step) / 20
-                    pointsAlongLine.append(CGPoint(x: first.x + fraction * (second.x - first.x), y: first.y + fraction * (second.y - first.y)))
-                }
-            }
-            let labelledPoints = measurements.hazards.map(\.polygon.centroid) + measurements.targets.map(\.position)
-                + measuredLines.flatMap(\.points).map(projection.metres)
-            PageDrawing.drawCompass(north: layout.orientation.rotated(CGPoint(x: 0, y: 1)), in: drawingArea,
-                                    awayFrom: (pointsAlongLine + labelledPoints).map(pagePosition), ink: ink, context: context)
+        if let compassCentre {
+            CompassRose.draw(at: compassCentre, north: layout.orientation.rotated(CGPoint(x: 0, y: 1)), ink: ink, in: context)
         }
         context.restoreGState()
+    }
+
+    // MARK: Labels
+
+    struct Label {
+        let text: String
+        let fontSize: CGFloat
+        let colour: NSColor
+        let hasBackground: Bool
+        let frame: CGRect
+        /// The spot the label belongs to. A thin line leads there when it is not right beside the label.
+        let anchor: CGPoint
+    }
+
+    private static func circle(around centre: CGPoint) -> CGRect { CGRect(x: centre.x - 3, y: centre.y - 3, width: 6, height: 6) }
+
+    /// Places all text of the drawing beside the fairway, greens, bunkers, water and trees. Woods and rough may be covered.
+    static func labels(of hole: GolfHole, _ measurements: HoleMeasurements, printsCompass: Bool,
+                       isOnPhoto: Bool) -> (labels: [Label], compassCentre: CGPoint?) {
+        let layout = layout(of: hole, measurements)
+        func pagePosition(_ point: GeographicPoint) -> CGPoint { layout.pagePosition(measurements.projection.metres(from: point)) }
+        func outline(_ shape: CourseShape) -> CGPath {
+            PageDrawing.outline(of: shape, pointsPerMetre: layout.pointsPerMetre, pagePosition: pagePosition)
+        }
+        func line(_ points: [CGPoint]) -> CGPath { PageDrawing.path(through: points, isClosed: false) }
+
+        let shots = measurements.labelledShots
+        let shotLines = shots.map { [layout.pagePosition($0.shot.start), layout.pagePosition($0.shot.end)] }
+        let measuredShapes = hole.shapes.filter { $0.kind == .measurement }
+        let measuredLines = measuredShapes.map { $0.points.map(pagePosition) }
+        let playingLine = ([layout.start] + (measurements.centreline?.points ?? []) + [layout.end]).map(layout.pagePosition)
+        let targets = measurements.targets.map { layout.pagePosition($0.position) }
+
+        let visibleKinds: [CourseShapeKind] = [.fairway, .green, .bunker, .water, .tree]
+        var placer = LabelPlacer(area: drawingArea, keepingClear: hole.shapes.filter { visibleKinds.contains($0.kind) }.map(outline),
+                                 lines: hole.shapes.filter { $0.kind == .tee }.map(outline) + (shotLines + measuredLines + [playingLine]).map(line)
+                                     + targets.map { CGPath(ellipseIn: circle(around: $0), transform: nil) })
+        var compassCentre: CGPoint?
+        if printsCompass {
+            // Points along the lines count too, because the middle of a long straight can pass close to a corner.
+            let pointsAlongLines = (shotLines + measuredLines + [playingLine]).flatMap { points in
+                zip(points, points.dropFirst()).flatMap { ends in (0...20).map { point(at: CGFloat($0) / 20, from: ends.0, to: ends.1) } }
+            }
+            let hazards = measurements.hazards.map { layout.pagePosition($0.polygon.centroid) }
+            let centre = PageDrawing.compassCentre(in: drawingArea, awayFrom: pointsAlongLines + hazards + targets) { placer.coveredPart(of: $0) }
+            placer.reserve(CompassRose.frame(at: centre))
+            compassCentre = centre
+        }
+
+        var labels: [Label] = []
+        func add(_ text: String, fontSize: CGFloat, colour: NSColor, hasBackground: Bool, near anchors: [LabelPlacer.Anchor]) {
+            guard !text.isEmpty else { return }
+            let width = PageDrawing.labelWidth(of: text, fontSize: fontSize)
+            let place = placer.place(size: CGSize(width: width, height: hasBackground ? 10 : 8), near: anchors)
+            labels.append(Label(text: text, fontSize: fontSize, colour: colour, hasBackground: hasBackground, frame: place.frame, anchor: place.anchor))
+        }
+        /// Beside the middle of a line if possible, otherwise further along it.
+        func anchors(along ends: [CGPoint]) -> [LabelPlacer.Anchor] {
+            let length = distanceBetween(ends[0], ends[1])
+            return stride(from: 0.2, through: 0.8, by: 0.05).map { (point(at: $0, from: ends[0], to: ends[1]), abs($0 - 0.5) * length * 0.3) }
+        }
+        // The names of hazards come first, because they have to stay close to something small.
+        for hazard in measurements.hazards {
+            // Only the part of a lake that is on the page can be named.
+            let points = hazard.polygon.points.map(layout.pagePosition).map(drawingArea.closestPoint)
+            add(hazard.name, fontSize: 7, colour: .black, hasBackground: isOnPhoto, near: points.map { ($0, 0) })
+        }
+        for (target, position) in zip(measurements.targets, targets) {
+            add(target.label, fontSize: 7, colour: .red, hasBackground: isOnPhoto, near: [(position, 0)])
+        }
+        for ((shot, letters, options), ends) in zip(shots, shotLines) {
+            add([letters, metresText(shot.carry.distance)].filter { !$0.isEmpty }.joined(separator: " "), fontSize: 7.5,
+                colour: measurements.plans.count > 1 && options.count == 1 ? options[0].darkColour : .black, hasBackground: true, near: anchors(along: ends))
+        }
+        for (shape, ends) in zip(measuredShapes, measuredLines) {
+            add(metresText(shape.length), fontSize: 7, colour: measurementColour, hasBackground: true, near: anchors(along: ends))
+        }
+        return (labels, compassCentre)
+    }
+
+    private static func point(at fraction: CGFloat, from start: CGPoint, to end: CGPoint) -> CGPoint {
+        CGPoint(x: start.x + fraction * (end.x - start.x), y: start.y + fraction * (end.y - start.y))
     }
 
     // MARK: Tables

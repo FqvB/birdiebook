@@ -4,6 +4,10 @@ import AppKit
 enum CompassRose {
     static let radius: CGFloat = 21
 
+    static func frame(at centre: CGPoint) -> CGRect {
+        CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius)
+    }
+
     /// `ink` is used for the rings and letters, which lie directly on the ground.
     static func draw(at centre: CGPoint, north: CGPoint, ink: NSColor, in context: CGContext) {
         /// A place at an angle clockwise from north.
