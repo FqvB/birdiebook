@@ -1,75 +1,5 @@
 import AppKit
 
-/// Everything the hole page prints, in metres. Values are nil when a shape they need is missing.
-struct HoleMeasurements {
-    struct Hazard {
-        let name: String
-        let polygon: Polygon
-        let carryToFront: Double?
-        let carryToFarEdge: Double?
-    }
-
-    struct Target {
-        let label: String
-        let position: CGPoint
-        let green: (front: Double, middle: Double, back: Double)?
-        let elevationChangeToGreen: Double?
-    }
-
-    let projection: LocalMetreProjection
-    let myTee: CGPoint?
-    let centreline: Polyline?
-    let green: Polygon?
-    let length: Double?
-    let hazards: [Hazard]
-    let targets: [Target]
-    let hasTerrain: Bool
-    let elevationChangeFromTeeToGreen: Double?
-
-    init?(hole: GolfHole, terrain: Terrain?) {
-        guard let origin = hole.myTee ?? hole.shapes.first?.points.first else { return nil }
-        let projection = LocalMetreProjection(origin: origin)
-        let myTee = hole.myTee.map(projection.metres)
-        let centreline = hole.firstShape(ofKind: .centreline).map { Polyline(points: $0.points.map(projection.metres)) }
-        let green = hole.firstShape(ofKind: .green).map { Polygon(points: $0.points.map(projection.metres)) }
-
-        func hazards(ofKind kind: CourseShapeKind, letter: String) -> [Hazard] {
-            hole.shapes.filter { $0.kind == kind }
-                .map { shape in
-                    let polygon = Polygon(points: shape.points.map(projection.metres))
-                    return (polygon, myTee.map(polygon.nearestAndFarthestDistance))
-                }
-                .sorted { ($0.1?.nearest ?? 0) < ($1.1?.nearest ?? 0) }
-                .enumerated()
-                .map { index, hazard in
-                    Hazard(name: "\(letter)\(index + 1)", polygon: hazard.0,
-                           carryToFront: hazard.1?.nearest, carryToFarEdge: hazard.1?.farthest)
-                }
-        }
-
-        /// Positive when the middle of the green is higher than the point.
-        func elevationChangeToGreen(from point: GeographicPoint?) -> Double? {
-            guard let terrain, let point, let green, let start = terrain.elevation(at: point),
-                  let end = terrain.elevation(at: projection.geographicPoint(fromMetres: green.centroid)) else { return nil }
-            return end - start
-        }
-
-        self.projection = projection
-        self.myTee = myTee
-        self.centreline = centreline
-        self.green = green
-        length = myTee.flatMap { tee in centreline?.length(startingFrom: tee) }
-        self.hazards = hazards(ofKind: .bunker, letter: "B") + hazards(ofKind: .water, letter: "W")
-        targets = hole.shapes.filter { $0.kind == .target }.map { shape in
-            let position = projection.metres(from: shape.points[0])
-            return Target(label: shape.label, position: position, green: green?.frontMiddleBackDistances(from: position),
-                          elevationChangeToGreen: elevationChangeToGreen(from: shape.points[0]))
-        }
-        hasTerrain = terrain != nil
-        elevationChangeFromTeeToGreen = elevationChangeToGreen(from: hole.myTee)
-    }
-}
-
 enum HolePage {
     private static let margin: CGFloat = 18
     private static let contentWidth = BookPage.size.width - 2 * margin
@@ -139,6 +69,19 @@ enum HolePage {
             context.setFillColor(NSColor.black.cgColor)
             context.fillEllipse(in: CGRect(x: position.x - 2, y: position.y - 2, width: 4, height: 4))
         }
+        for shot in measurements.shots {
+            let start = pagePosition(shot.start), end = pagePosition(shot.end)
+            PageDrawing.drawLine(from: start, to: end, width: 1, in: context)
+            context.setFillColor(NSColor.black.cgColor)
+            context.fillEllipse(in: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4))
+            let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+            let label = CGRect(x: middle.x - 9, y: middle.y - 5, width: 18, height: 10)
+            context.addPath(CGPath(roundedRect: label, cornerWidth: 3, cornerHeight: 3, transform: nil))
+            context.setFillColor(NSColor.white.cgColor)
+            context.fillPath()
+            PageDrawing.drawText(metresText(shot.carry.flat), at: CGPoint(x: middle.x, y: middle.y - 2.7),
+                                 font: PageDrawing.font(7.5, bold: true), alignment: .centre, in: context)
+        }
         for target in measurements.targets {
             let position = pagePosition(target.position)
             context.setStrokeColor(NSColor.red.cgColor)
@@ -169,6 +112,17 @@ enum HolePage {
             case space
         }
         var rows: [Row] = []
+        if !measurements.shots.isEmpty {
+            rows.append(.heading("Shots", columns: ["flat", "real"]))
+            for (index, shot) in measurements.shots.enumerated() {
+                rows.append(.values("Shot \(index + 1)", columns: [metresText(shot.carry.flat), metresText(shot.carry.real)]))
+                for hazard in shot.hazards {
+                    rows.append(.values(hazard.carryToClear == nil ? "  lands in \(hazard.name)" : "  clear \(hazard.name)",
+                                        columns: hazard.carryToClear.map { [metresText($0.flat), metresText($0.real)] } ?? []))
+                }
+            }
+            rows.append(.space)
+        }
         if !measurements.hazards.isEmpty {
             rows.append(.heading("Carry", columns: ["front", "far"]))
             rows += measurements.hazards.map {

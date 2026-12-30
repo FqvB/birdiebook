@@ -77,7 +77,7 @@ struct ContentView: View {
                 .frame(height: 90)
                 .id(editor.selectedHoleNumber)
             if let shape = editor.selectedShape {
-                Text("Selected: \(shape.kind.rawValue)").font(.headline)
+                Text("Selected: \(shape.kind == .shotPlan ? "shot plan" : shape.kind.rawValue)").font(.headline)
                 if shape.kind == .target {
                     TextField("Label", text: Binding(get: { shape.label }, set: editor.setLabelOfSelectedShape))
                 }
@@ -94,6 +94,7 @@ struct ContentView: View {
             : "Drag a point to move it. Zoom in and click a faint dot to add one. Right-click a point to delete it."
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
+        case .shotPlan: "Click where each shot lands, starting with the tee shot. Press Return to finish."
         case .tree: "Click each tree. Press Return when you are done."
         default: "Click each point, then press Return to finish. Escape cancels."
         }
@@ -127,7 +128,8 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             Spacer()
-            Button("Undo", systemImage: "arrow.uturn.backward", action: editor.undo).disabled(!editor.canUndo)
+            Button("Undo", systemImage: "arrow.uturn.backward", action: editor.undo)
+                .labelStyle(.iconOnly).help("Undo").disabled(!editor.canUndo)
         }
     }
 }

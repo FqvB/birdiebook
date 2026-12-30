@@ -19,6 +19,7 @@ extension CourseShapeKind {
         case .bunker: .orange
         case .water: .blue
         case .target: .red
+        case .shotPlan: .cyan
         case .tree, .woods: Color(red: 0.55, green: 0.9, blue: 0.2)
         }
     }
@@ -37,6 +38,7 @@ struct CourseMapView: View {
             ZStack {
                 Map(position: $cameraPosition) {
                     ForEach(editor.hole.shapes) { shape in mapContent(for: shape) }
+                    shotDistances
                     drawingInProgress
                 }
                 .mapStyle(.imagery)
@@ -73,6 +75,9 @@ struct CourseMapView: View {
             MapCircle(center: coordinates[0], radius: CourseShape.treeCrownRadius)
                 .foregroundStyle(shape.kind.mapColour.opacity(0.45))
                 .stroke(shape.kind.mapColour, lineWidth: isSelected ? 3 : 1)
+        case .shotPlan:
+            MapPolyline(coordinates: [editor.hole.myTee?.coordinate].compactMap { $0 } + coordinates)
+                .stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
         case .centreline:
             MapPolyline(coordinates: coordinates).stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
         default:
@@ -82,10 +87,40 @@ struct CourseMapView: View {
         }
     }
 
+    /// The flat and real carry of each shot, also while the plan is being drawn.
+    @MapContentBuilder
+    private var shotDistances: some MapContent {
+        if let measurements = shotPlanMeasurements {
+            ForEach(Array(measurements.shots.enumerated()), id: \.offset) { _, shot in
+                let middle = CGPoint(x: (shot.start.x + shot.end.x) / 2, y: (shot.start.y + shot.end.y) / 2)
+                Annotation("", coordinate: measurements.projection.geographicPoint(fromMetres: middle).coordinate) {
+                    VStack(spacing: 0) {
+                        Text(String(format: "%.0f m", shot.carry.flat)).bold()
+                        if let real = shot.carry.real { Text(String(format: "real %.0f", real)).font(.caption2) }
+                    }
+                    .font(.caption).padding(.horizontal, 5).padding(.vertical, 2)
+                    .foregroundStyle(.white).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 5))
+                    .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private var shotPlanMeasurements: HoleMeasurements? {
+        var hole = editor.hole
+        if editor.activeTool == .shotPlan, !editor.pointsBeingDrawn.isEmpty {
+            hole.shapes.removeAll { $0.kind == .shotPlan }
+            hole.shapes.append(CourseShape(kind: .shotPlan, points: editor.pointsBeingDrawn))
+        }
+        guard hole.firstShape(ofKind: .shotPlan) != nil else { return nil }
+        return HoleMeasurements(hole: hole, terrain: editor.terrain)
+    }
+
     @MapContentBuilder
     private var drawingInProgress: some MapContent {
         if let kind = editor.activeTool.drawnShapeKind {
-            let coordinates = editor.pointsBeingDrawn.map(\.coordinate)
+            let startingPoint = kind == .shotPlan ? editor.hole.myTee : nil
+            let coordinates = ([startingPoint].compactMap { $0 } + editor.pointsBeingDrawn).map(\.coordinate)
             if coordinates.count >= 3, kind.isPolygon {
                 MapPolygon(coordinates: coordinates).foregroundStyle(kind.mapColour.opacity(0.35))
             }

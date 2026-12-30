@@ -13,6 +13,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
     case tree = "Tree (T)"
     case woods = "Woods"
     case target = "Target"
+    case shotPlan = "Shots (S)"
 
     var id: Self { self }
 
@@ -26,6 +27,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
         case .bunker: .bunker
         case .water: .water
         case .woods: .woods
+        case .shotPlan: .shotPlan
         }
     }
 }
@@ -257,6 +259,10 @@ final class CourseEditor: ObservableObject {
     func selectTool(_ tool: EditorTool) {
         finishDrawing()
         selectedShapeID = nil
+        guard tool != .shotPlan || hole.myTee != nil else {
+            message = "Set your tee on this hole first, because the shot plan starts there."
+            return
+        }
         activeTool = tool
     }
 
@@ -351,6 +357,9 @@ final class CourseEditor: ObservableObject {
             shape.kind == .tree && metrePoints(shape).contains { distanceBetween($0, .zero) < CourseShape.treeCrownRadius }
         }) { return tree }
 
+        if let shotPlan = hole.firstShape(ofKind: .shotPlan), let myTee = hole.myTee,
+           Polyline(points: [projection.metres(from: myTee)] + metrePoints(shotPlan)).distance(to: .zero) < 3 { return shotPlan }
+
         let smallestPolygon = hole.shapes
             .filter { $0.kind.isPolygon && Polygon(points: metrePoints($0)).contains(.zero) }
             .min { Polygon(points: metrePoints($0)).area < Polygon(points: metrePoints($1)).area }
@@ -378,6 +387,8 @@ final class CourseEditor: ObservableObject {
         switch character {
         case "b":
             selectTool(.bunker)
+        case "s":
+            selectTool(.shotPlan)
         case "t":
             selectTool(.tree)
         case "\r", "\u{3}":

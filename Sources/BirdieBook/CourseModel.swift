@@ -7,14 +7,16 @@ struct GeographicPoint: Codable, Equatable {
 
 enum CourseShapeKind: String, Codable {
     case tee, centreline, fairway, green, bunker, water, target, tree, woods
+    /// The landing spots of the planned shots. The first shot starts at my tee, which is not repeated here.
+    case shotPlan
 
     var isSinglePoint: Bool { self == .target || self == .tree }
-    var isPolygon: Bool { self != .centreline && !isSinglePoint }
+    var isPolygon: Bool { self != .centreline && self != .shotPlan && !isSinglePoint }
     /// Surroundings can reach far beyond the hole, so they do not decide what the map and the page show.
     var isSurroundings: Bool { self == .water || self == .tree || self == .woods }
-    var minimumPointCount: Int { isSinglePoint ? 1 : (self == .centreline ? 2 : 3) }
-    /// A hole has a single centreline and a single green, so drawing a new one replaces the old one.
-    var isLimitedToOnePerHole: Bool { self == .centreline || self == .green }
+    var minimumPointCount: Int { isPolygon ? 3 : (self == .centreline ? 2 : 1) }
+    /// Drawing a new one of these replaces the old one.
+    var isLimitedToOnePerHole: Bool { self == .centreline || self == .green || self == .shotPlan }
 }
 
 struct CourseShape: Codable, Identifiable {

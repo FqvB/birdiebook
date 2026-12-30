@@ -103,22 +103,26 @@ struct Polygon {
         (contains(point) ? 0 : distanceToEdge(from: point), points.map { distanceBetween(point, $0) }.max() ?? 0)
     }
 
+    /// Distances from a point to every place where a ray from it crosses the edge. The direction has length 1.
+    func crossingDistances(from point: CGPoint, direction: CGPoint) -> [Double] {
+        edges.compactMap { start, end in
+            let sideOfStart = direction.x * (start.y - point.y) - direction.y * (start.x - point.x)
+            let sideOfEnd = direction.x * (end.y - point.y) - direction.y * (end.x - point.x)
+            guard (sideOfStart > 0) != (sideOfEnd > 0) else { return nil }
+            let fraction = sideOfStart / (sideOfStart - sideOfEnd)
+            let crossing = CGPoint(x: start.x + fraction * (end.x - start.x), y: start.y + fraction * (end.y - start.y))
+            let distance = (crossing.x - point.x) * direction.x + (crossing.y - point.y) * direction.y
+            return distance >= 0 ? distance : nil
+        }
+    }
+
     /// Distances to where the line from a point through the centre enters and leaves the polygon.
     func frontMiddleBackDistances(from point: CGPoint) -> (front: Double, middle: Double, back: Double)? {
         let centre = centroid
         let distanceToCentre = distanceBetween(point, centre)
         guard distanceToCentre > 0.01 else { return nil }
         let direction = CGPoint(x: (centre.x - point.x) / distanceToCentre, y: (centre.y - point.y) / distanceToCentre)
-        var crossings: [Double] = contains(point) ? [0] : []
-        for (start, end) in edges {
-            let sideOfStart = direction.x * (start.y - point.y) - direction.y * (start.x - point.x)
-            let sideOfEnd = direction.x * (end.y - point.y) - direction.y * (end.x - point.x)
-            guard (sideOfStart > 0) != (sideOfEnd > 0) else { continue }
-            let fraction = sideOfStart / (sideOfStart - sideOfEnd)
-            let crossing = CGPoint(x: start.x + fraction * (end.x - start.x), y: start.y + fraction * (end.y - start.y))
-            let distance = (crossing.x - point.x) * direction.x + (crossing.y - point.y) * direction.y
-            if distance >= 0 { crossings.append(distance) }
-        }
+        let crossings = (contains(point) ? [0] : []) + crossingDistances(from: point, direction: direction)
         guard let front = crossings.min(), let back = crossings.max() else { return nil }
         return (front, (front + back) / 2, back)
     }

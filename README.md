@@ -55,11 +55,15 @@ Choose a hole on the left, then a tool above the map.
 | Fairway, Green, Bunker, Water, Woods | Click around the edge |
 | Tree | Click each tree. The tool stays on until you press Return |
 | Target | Click a spot, such as a layup, then type its name on the left |
+| Shots | Click where each shot lands, starting with the tee shot |
 
 Press **Return** to finish a line or an outline. A hole has one centreline and one green, so drawing a new one
 replaces the old one.
 
 **To add a bunker quickly:** press **B**, click around the edge and press **Return**.
+
+**To plan your shots:** set your tee, press **S**, click where each shot lands and press **Return**. The distances show
+while you draw. Drag a landing point or your tee to try something else.
 
 **To add trees:** press **T** and click each one, or use **Woods** for a dense group. New courses get the trees that
 OpenStreetMap has. For a course without any, choose **Add trees from OpenStreetMap** in the course menu. It often has
@@ -75,6 +79,7 @@ only a few. Everything you don't mark is drawn as rough.
 |---|---|
 | B | Start a bunker |
 | T | Start adding trees |
+| S | Start a shot plan |
 | Return | Finish the shape |
 | Escape | Cancel the shape |
 | Delete | Delete the selected shape, or the last point while drawing |
@@ -88,6 +93,12 @@ Everything is saved as you work.
 
 **Hole page**
 
+- **Shots** gives the carry of each shot in your plan:
+  - **Flat** is the distance on the map.
+  - **Real** adds 1 m for every metre the landing spot is higher than the start, and takes off 1 m for every metre it is
+    lower. This is a common rule of thumb. It does not include wind, temperature, altitude or roll. It shows "–" without
+    elevation data.
+  - **Clear B1** is the carry you need to get over a hazard on that line. **Lands in B1** means the shot ends in it.
 - **Length** runs from your tee along the centreline.
 - **Carry** is the straight-line distance from your tee to the front and far edge of each hazard. Past a dogleg it is
   shorter than the distance you would play. Water beside the hole gives a wide range.
