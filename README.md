@@ -17,6 +17,17 @@ You need macOS 14 or later. The map needs an internet connection.
    **Done**, open **System Settings → Privacy & Security**, scroll down and press **Open Anyway**.
 4. If macOS asks whether it may use your Documents folder, allow it. Your courses are kept in `Documents/BirdieBook`.
 
+## Updates
+
+From version 1.3, BirdieBook looks for a new version on GitHub each time it opens. It downloads and checks the new version,
+then asks whether to restart now. Otherwise it is installed when you quit. Your courses are kept. macOS may ask again whether
+BirdieBook may use your Documents folder.
+
+To turn this off or to check yourself, open the settings with the gear or **⌘,**. If an update cannot be installed, the
+settings say why, and you can download it as described above.
+
+An app you built yourself does not update itself. Get the new code with `git pull` and build it again.
+
 ## Build it yourself
 
 You need Apple's command line tools. To install them, run `xcode-select --install`.

@@ -5,6 +5,8 @@ struct SettingsView: View {
     static let showsGreenSizeKey = "showsGreenSize"
 
     @ObservedObject var editor: CourseEditor
+    @ObservedObject var updater: Updater
+    @AppStorage(Updater.installsAutomaticallyKey) private var installsUpdatesAutomatically = true
     @AppStorage(Self.showsGreenSizeKey) private var showsGreenSize = true
 
     var body: some View {
@@ -22,6 +24,16 @@ struct SettingsView: View {
             Section("Map") {
                 Toggle("Length and width of the green", isOn: $showsGreenSize)
                 Toggle("Find edges of bunkers, greens and water by colour", isOn: $editor.findsEdges)
+            }
+            if Updater.canUpdate, let version = Updater.version {
+                Section("Version \(version)") {
+                    Toggle("Install updates automatically", isOn: $installsUpdatesAutomatically)
+                    HStack {
+                        Text(updater.status).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Check now") { Task { await updater.check() } }.disabled(updater.isChecking)
+                    }
+                }
             }
         }
         .formStyle(.grouped)
