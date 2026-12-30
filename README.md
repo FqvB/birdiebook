@@ -41,8 +41,6 @@ updating the code or moving the folder.
 5. Add elevation data if you want green pages. See [Elevation data](#elevation-data).
 6. Press **Tournament book** or **Course book** to make the PDFs.
 
-The Millennium course in Vilamoura is included as an example.
-
 ## Mark up a hole
 
 Choose a hole on the left, then a tool above the map.
@@ -87,11 +85,16 @@ only a few. Everything you don't mark is drawn as rough.
 
 If a key does nothing, you are probably still typing in the notes. Click the map first.
 
-Everything is saved as you work.
+Everything is saved as you work, and is there to edit the next time you open the app. It is kept in
+`courses/<name>/course.json`. Course folders are not in the git repository, so copy them somewhere safe as a backup.
 
 ## Read the pages
 
-The compass on both kinds of page points north. Turn it off with the **Compass** checkbox next to the export buttons.
+Two checkboxes next to the export buttons change both kinds of page. Each course remembers its own choice.
+
+- **Satellite** puts an Apple Maps photo behind the drawing, with your shapes as white outlines. It needs an internet
+  connection, and a book takes about 15 seconds to export. The photos are Apple's, so keep these books for your own use.
+- **Compass** prints a compass. The long point and the **N** show north.
 
 **Hole page**
 
@@ -134,11 +137,11 @@ Without this data the pages say "No terrain data" and everything else still work
    micromamba create -p ./.gdal -c conda-forge gdal
    ```
 
-2. Put the `.tif` files in the course's `tiles` folder, such as `courses/Millennium/tiles`. Create it if needed.
+2. Put the `.tif` files in the course's `tiles` folder, such as `courses/My Course/tiles`. Create it if needed.
 3. Run the script with the course folder and the name to credit for the data:
 
    ```sh
-   ./prepare_terrain.sh "courses/Millennium" "Direção-Geral do Território (DGT)"
+   ./prepare_terrain.sh "courses/My Course" "Direção-Geral do Território (DGT)"
    ```
 
 4. Restart BirdieBook.

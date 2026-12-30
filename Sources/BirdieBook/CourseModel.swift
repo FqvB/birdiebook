@@ -1,6 +1,6 @@
 import Foundation
 
-struct GeographicPoint: Codable, Equatable {
+struct GeographicPoint: Codable, Hashable {
     var latitude: Double
     var longitude: Double
 }
@@ -51,6 +51,12 @@ struct GolfCourse: Codable {
     var printsCompass: Bool {
         get { printsCompassSetting ?? true }
         set { printsCompassSetting = newValue }
+    }
+    /// Nil, as in older course files, means no.
+    private var printsSatelliteImagesSetting: Bool?
+    var printsSatelliteImages: Bool {
+        get { printsSatelliteImagesSetting ?? false }
+        set { printsSatelliteImagesSetting = newValue }
     }
 
     init(holeCount: Int, startingLocation: GeographicPoint? = nil) {

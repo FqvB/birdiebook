@@ -48,29 +48,25 @@ enum PageDrawing {
         context.strokeLineSegments(between: [start, end])
     }
 
-    /// A north arrow in the corner of an area that is farthest from the points to keep clear.
-    static func drawCompass(north: CGPoint, in area: CGRect, awayFrom points: [CGPoint], context: CGContext) {
-        let radius: CGFloat = 12
-        let places = area.insetBy(dx: radius + 4, dy: radius + 4)
+    /// Draws the compass in the corner of an area that is farthest from the points to keep clear.
+    static func drawCompass(north: CGPoint, in area: CGRect, awayFrom points: [CGPoint], ink: NSColor, context: CGContext) {
+        let places = area.insetBy(dx: CompassRose.radius + 2, dy: CompassRose.radius + 2)
         let corners = [CGPoint(x: places.maxX, y: places.maxY), CGPoint(x: places.minX, y: places.maxY),
                        CGPoint(x: places.maxX, y: places.minY), CGPoint(x: places.minX, y: places.minY)]
         func clearance(_ corner: CGPoint) -> Double { points.map { distanceBetween(corner, $0) }.min() ?? 0 }
         let centre = corners.max { clearance($0) < clearance($1) } ?? corners[0]
-        /// A place on the compass, measured from its centre towards north and to the right of north.
-        func place(_ forward: CGFloat, _ right: CGFloat) -> CGPoint {
-            CGPoint(x: centre.x + forward * north.x + right * north.y, y: centre.y + forward * north.y - right * north.x)
-        }
+        CompassRose.draw(at: centre, north: north, ink: ink, in: context)
+    }
 
+    /// Small text on a white background, readable on top of lines and photos.
+    static func drawLabel(_ text: String, centredAt centre: CGPoint, fontSize: CGFloat, colour: NSColor = .black, in context: CGContext) {
+        let width = NSAttributedString(string: text, attributes: [.font: font(fontSize, bold: true)]).size().width + 5
+        let background = CGRect(x: centre.x - width / 2, y: centre.y - 5, width: width, height: 10)
+        context.addPath(CGPath(roundedRect: background, cornerWidth: 3, cornerHeight: 3, transform: nil))
         context.setFillColor(NSColor.white.cgColor)
-        context.setStrokeColor(NSColor.black.cgColor)
-        context.setLineWidth(0.5)
-        context.addEllipse(in: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius))
-        context.drawPath(using: .fillStroke)
-        context.addPath(path(through: [place(3, 0), place(-9, 3.5), place(-6.5, 0), place(-9, -3.5)], isClosed: true))
-        context.setFillColor(NSColor.black.cgColor)
         context.fillPath()
-        let letter = place(7, 0)
-        drawText("N", at: CGPoint(x: letter.x, y: letter.y - 2.5), font: font(7, bold: true), alignment: .centre, in: context)
+        drawText(text, at: CGPoint(x: centre.x, y: centre.y - fontSize * 0.36), font: font(fontSize, bold: true), colour: colour,
+                 alignment: .centre, in: context)
     }
 
     private static let groundColours: [(kind: CourseShapeKind, colour: NSColor)] = [
@@ -85,10 +81,21 @@ enum PageDrawing {
     private static let roughColour = NSColor(red: 0.66, green: 0.78, blue: 0.55, alpha: 1)
 
     /// Fills an area with the shapes of a hole. Everything that is not drawn on the map counts as rough.
-    static func drawGround(of hole: GolfHole, in area: CGRect, pointsPerMetre: CGFloat, context: CGContext,
+    /// On a satellite image the shapes become outlines, and trees are left out because the photo shows them.
+    static func drawGround(of hole: GolfHole, in area: CGRect, pointsPerMetre: CGFloat, satelliteImage: SatelliteImage?, context: CGContext,
                            pagePosition: (GeographicPoint) -> CGPoint) {
         context.setFillColor(roughColour.cgColor)
         context.fill(area)
+        if let satelliteImage {
+            satelliteImage.draw(in: context, pagePosition: pagePosition)
+            context.setStrokeColor(NSColor.white.cgColor)
+            context.setLineWidth(0.7)
+            for shape in hole.shapes where groundColours.contains(where: { $0.kind == shape.kind }) && shape.kind != .woods {
+                context.addPath(path(through: shape.points.map(pagePosition), isClosed: true))
+                context.strokePath()
+            }
+            return
+        }
         context.setStrokeColor(NSColor.darkGray.cgColor)
         context.setLineWidth(0.4)
         for (kind, colour) in groundColours {
@@ -138,4 +145,10 @@ struct PageOrientation {
 func boundingBox(of points: [CGPoint]) -> CGRect {
     guard let first = points.first else { return .zero }
     return points.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+}
+
+extension CGRect {
+    var corners: [CGPoint] {
+        [CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY), CGPoint(x: maxX, y: maxY), CGPoint(x: minX, y: maxY)]
+    }
 }

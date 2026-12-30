@@ -15,7 +15,15 @@ enum GreenPage {
         (.infinity, "6+", NSColor(red: 0.76, green: 0.20, blue: 0.20, alpha: 1)),
     ]
 
-    static func draw(_ hole: GolfHole, terrain: Terrain?, printsCompass: Bool, in context: CGContext) {
+    static func satelliteArea(of hole: GolfHole) -> SatelliteArea? {
+        guard let surface = GreenSurface(hole: hole, terrain: nil) else { return nil }
+        return SatelliteArea(corners: drawingArea.corners.map {
+            surface.geographicPoint(at: CGPoint(x: surface.bounds.midX + ($0.x - drawingArea.midX) / pointsPerMetre,
+                                                y: surface.bounds.midY + ($0.y - drawingArea.midY) / pointsPerMetre))
+        })
+    }
+
+    static func draw(_ hole: GolfHole, terrain: Terrain?, printsCompass: Bool, satelliteImage: SatelliteImage?, in context: CGContext) {
         let top = BookPage.size.height - margin
         PageDrawing.drawText("\(hole.number)", at: CGPoint(x: margin, y: top - 20), font: PageDrawing.font(24, bold: true), in: context)
         guard let surface = GreenSurface(hole: hole, terrain: terrain) else {
@@ -34,7 +42,8 @@ enum GreenPage {
         }
         context.saveGState()
         context.clip(to: drawingArea)
-        PageDrawing.drawGround(of: hole, in: drawingArea, pointsPerMetre: pointsPerMetre, context: context) { pagePosition(surface.position(of: $0)) }
+        PageDrawing.drawGround(of: hole, in: drawingArea, pointsPerMetre: pointsPerMetre, satelliteImage: satelliteImage,
+                               context: context) { pagePosition(surface.position(of: $0)) }
         drawSlopes(surface, pagePosition, in: context)
         drawFiveMetreGrid(surface, pagePosition, in: context)
         drawContours(surface, pagePosition, in: context)
@@ -51,7 +60,7 @@ enum GreenPage {
         }
         if printsCompass {
             PageDrawing.drawCompass(north: surface.north, in: drawingArea, awayFrom: surface.outline.points.map(pagePosition),
-                                    context: context)
+                                    ink: satelliteImage == nil ? .black : .white, context: context)
         }
         context.restoreGState()
 

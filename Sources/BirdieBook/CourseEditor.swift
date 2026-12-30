@@ -55,6 +55,7 @@ final class CourseEditor: ObservableObject {
     @Published private(set) var visiblePage = VisiblePage.map
     @Published var selectedShapeID: UUID?
     @Published private(set) var isImporting = false
+    @Published private(set) var isExporting = false
     @Published var message: String?
     /// The middle of the visible map, used when importing by hand.
     var mapCentre: GeographicPoint?
@@ -210,6 +211,11 @@ final class CourseEditor: ObservableObject {
         save()
     }
 
+    func setPrintsSatelliteImages(_ printsSatelliteImages: Bool) {
+        course.printsSatelliteImages = printsSatelliteImages
+        save()
+    }
+
     func setPar(_ par: Int) { changeHole { $0.par = par } }
 
     func setLabelOfSelectedShape(_ label: String) {
@@ -244,11 +250,15 @@ final class CourseEditor: ObservableObject {
 
     func export(_ book: Book) {
         finishDrawing()
-        guard let folder else { return }
-        do {
-            NSWorkspace.shared.activateFileViewerSelecting(try book.export(course, folder: folder, terrain: terrain))
-        } catch {
-            message = "\(book.rawValue) could not be exported.\n\n\(error.localizedDescription)"
+        guard let folder, !isExporting else { return }
+        isExporting = true
+        Task {
+            defer { isExporting = false }
+            do {
+                NSWorkspace.shared.activateFileViewerSelecting(try await book.export(course, folder: folder, terrain: terrain))
+            } catch {
+                message = "\(book.rawValue) could not be exported.\n\n\(error.localizedDescription)"
+            }
         }
     }
 

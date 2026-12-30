@@ -8,16 +8,19 @@ struct BirdieBookApp: App {
     init() {
         // `swift run BirdieBook --export` writes the books of every course without opening a window.
         guard CommandLine.arguments.contains("--export") else { return }
-        do {
-            for folder in CourseFolder.all() {
-                let course = try folder.load(), terrain = try Terrain.load(from: folder)
-                for book in Book.allCases { try book.export(course, folder: folder, terrain: terrain).forEach { print($0.path) } }
+        Task { @MainActor in
+            do {
+                for folder in CourseFolder.all() {
+                    let course = try folder.load(), terrain = try Terrain.load(from: folder)
+                    for book in Book.allCases { try await book.export(course, folder: folder, terrain: terrain).forEach { print($0.path) } }
+                }
+                exit(0)
+            } catch {
+                print("Export failed: \(error.localizedDescription)")
+                exit(1)
             }
-            exit(0)
-        } catch {
-            print("Export failed: \(error.localizedDescription)")
-            exit(1)
         }
+        RunLoop.main.run()
     }
 
     var body: some Scene {

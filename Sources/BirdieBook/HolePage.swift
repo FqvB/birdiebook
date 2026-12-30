@@ -5,11 +5,11 @@ enum HolePage {
     private static let contentWidth = BookPage.size.width - 2 * margin
     private static let drawingArea = CGRect(x: margin, y: 152, width: 158, height: 296)
 
-    static func draw(_ hole: GolfHole, terrain: Terrain?, printsCompass: Bool, in context: CGContext) {
+    static func draw(_ hole: GolfHole, terrain: Terrain?, printsCompass: Bool, satelliteImage: SatelliteImage?, in context: CGContext) {
         let measurements = HoleMeasurements(hole: hole, terrain: terrain)
         drawHeader(hole, length: measurements?.length, in: context)
         if let measurements {
-            drawHole(hole, measurements, printsCompass: printsCompass, in: context)
+            drawHole(hole, measurements, printsCompass: printsCompass, satelliteImage: satelliteImage, in: context)
             drawTables(measurements, in: context)
         }
         drawNotes(hole.notes, in: context)
@@ -35,30 +35,59 @@ enum HolePage {
 
     // MARK: Hole drawing
 
-    private static func drawHole(_ hole: GolfHole, _ measurements: HoleMeasurements, printsCompass: Bool, in context: CGContext) {
-        let projection = measurements.projection
-        let start = measurements.myTee ?? measurements.centreline?.points.first ?? .zero
-        let end = measurements.green?.centroid ?? measurements.centreline?.points.last ?? start
-        let orientation = PageOrientation(from: start, towards: end)
+    /// Where the ground lies in the drawing area. Metres are those of the measurements.
+    private struct Layout {
+        let start: CGPoint
+        let end: CGPoint
+        let orientation: PageOrientation
+        let bounds: CGRect
+        let pointsPerMetre: CGFloat
 
-        // Water and trees are left out of the fit because they can reach far beyond the hole. They are clipped instead.
-        let fittedPoints = (hole.shapes.filter { !$0.kind.isSurroundings }.flatMap(\.points).map(projection.metres) + [start])
-            .map(orientation.rotated)
-        let bounds = boundingBox(of: fittedPoints).insetBy(dx: -5, dy: -5)
-        let pointsPerMetre = min(drawingArea.width / bounds.width, drawingArea.height / bounds.height,
-                                 BookPage.largestPointsPerMetre)
         func pagePosition(_ metres: CGPoint) -> CGPoint {
             let rotated = orientation.rotated(metres)
             return CGPoint(x: drawingArea.midX + (rotated.x - bounds.midX) * pointsPerMetre,
                            y: drawingArea.midY + (rotated.y - bounds.midY) * pointsPerMetre)
         }
 
+        func metres(at pagePosition: CGPoint) -> CGPoint {
+            orientation.unrotated(CGPoint(x: bounds.midX + (pagePosition.x - drawingArea.midX) / pointsPerMetre,
+                                          y: bounds.midY + (pagePosition.y - drawingArea.midY) / pointsPerMetre))
+        }
+    }
+
+    static func satelliteArea(of hole: GolfHole) -> SatelliteArea? {
+        guard let measurements = HoleMeasurements(hole: hole, terrain: nil) else { return nil }
+        let layout = layout(of: hole, measurements)
+        return SatelliteArea(corners: drawingArea.corners.map { measurements.projection.geographicPoint(fromMetres: layout.metres(at: $0)) })
+    }
+
+    private static func layout(of hole: GolfHole, _ measurements: HoleMeasurements) -> Layout {
+        let start = measurements.myTee ?? measurements.centreline?.points.first ?? .zero
+        let end = measurements.green?.centroid ?? measurements.centreline?.points.last ?? start
+        let orientation = PageOrientation(from: start, towards: end)
+        // Water and trees are left out of the fit because they can reach far beyond the hole. They are clipped instead.
+        let fittedPoints = (hole.shapes.filter { !$0.kind.isSurroundings }.flatMap(\.points).map(measurements.projection.metres) + [start])
+            .map(orientation.rotated)
+        let bounds = boundingBox(of: fittedPoints).insetBy(dx: -5, dy: -5)
+        let pointsPerMetre = min(drawingArea.width / bounds.width, drawingArea.height / bounds.height,
+                                 BookPage.largestPointsPerMetre)
+        return Layout(start: start, end: end, orientation: orientation, bounds: bounds, pointsPerMetre: pointsPerMetre)
+    }
+
+    private static func drawHole(_ hole: GolfHole, _ measurements: HoleMeasurements, printsCompass: Bool,
+                                 satelliteImage: SatelliteImage?, in context: CGContext) {
+        let projection = measurements.projection
+        let layout = layout(of: hole, measurements)
+        let pagePosition = layout.pagePosition
+        let ink: NSColor = satelliteImage == nil ? .black : .white
+
         context.saveGState()
         context.clip(to: drawingArea)
-        PageDrawing.drawGround(of: hole, in: drawingArea, pointsPerMetre: pointsPerMetre, context: context) { pagePosition(projection.metres(from: $0)) }
+        PageDrawing.drawGround(of: hole, in: drawingArea, pointsPerMetre: layout.pointsPerMetre, satelliteImage: satelliteImage,
+                               context: context) { pagePosition(projection.metres(from: $0)) }
         if let centreline = measurements.centreline {
             context.addPath(PageDrawing.path(through: centreline.points.map(pagePosition), isClosed: false))
-            context.setStrokeColor(NSColor.darkGray.cgColor)
+            context.setStrokeColor((satelliteImage == nil ? NSColor.darkGray : .white).cgColor)
             context.setLineWidth(0.6)
             context.setLineDash(phase: 0, lengths: [3, 2])
             context.strokePath()
@@ -66,29 +95,28 @@ enum HolePage {
         }
         if let myTee = measurements.myTee {
             let position = pagePosition(myTee)
-            context.setFillColor(NSColor.black.cgColor)
+            context.setFillColor(ink.cgColor)
             context.fillEllipse(in: CGRect(x: position.x - 2, y: position.y - 2, width: 4, height: 4))
         }
         for shot in measurements.shots {
             let start = pagePosition(shot.start), end = pagePosition(shot.end)
-            PageDrawing.drawLine(from: start, to: end, width: 1, in: context)
-            context.setFillColor(NSColor.black.cgColor)
+            PageDrawing.drawLine(from: start, to: end, width: 1, colour: ink, in: context)
+            context.setFillColor(ink.cgColor)
             context.fillEllipse(in: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4))
             let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-            let label = CGRect(x: middle.x - 9, y: middle.y - 5, width: 18, height: 10)
-            context.addPath(CGPath(roundedRect: label, cornerWidth: 3, cornerHeight: 3, transform: nil))
-            context.setFillColor(NSColor.white.cgColor)
-            context.fillPath()
-            PageDrawing.drawText(metresText(shot.carry.flat), at: CGPoint(x: middle.x, y: middle.y - 2.7),
-                                 font: PageDrawing.font(7.5, bold: true), alignment: .centre, in: context)
+            PageDrawing.drawLabel(metresText(shot.carry.flat), centredAt: middle, fontSize: 7.5, in: context)
         }
         for target in measurements.targets {
             let position = pagePosition(target.position)
             context.setStrokeColor(NSColor.red.cgColor)
             context.setLineWidth(0.8)
             context.strokeEllipse(in: CGRect(x: position.x - 3, y: position.y - 3, width: 6, height: 6))
-            PageDrawing.drawText(target.label, at: CGPoint(x: position.x + 5, y: position.y - 2.5),
-                                 font: PageDrawing.font(7), colour: .red, in: context)
+            if satelliteImage == nil {
+                PageDrawing.drawText(target.label, at: CGPoint(x: position.x + 5, y: position.y - 2.5),
+                                     font: PageDrawing.font(7), colour: .red, in: context)
+            } else if !target.label.isEmpty {
+                PageDrawing.drawLabel(target.label, centredAt: CGPoint(x: position.x, y: position.y - 10), fontSize: 7, colour: .red, in: context)
+            }
         }
         for hazard in measurements.hazards {
             var position = pagePosition(hazard.polygon.centroid)
@@ -97,12 +125,16 @@ enum HolePage {
             // A lake's centre can lie outside the drawing, so its name is moved to the edge.
             let labelPosition = CGPoint(x: min(max(position.x, drawingArea.minX + 7), drawingArea.maxX - 7),
                                         y: min(max(position.y, drawingArea.minY + 5), drawingArea.maxY - 5))
-            PageDrawing.drawText(hazard.name, at: CGPoint(x: labelPosition.x, y: labelPosition.y - 2.5),
-                                 font: PageDrawing.font(7, bold: true), alignment: .centre, in: context)
+            if satelliteImage == nil {
+                PageDrawing.drawText(hazard.name, at: CGPoint(x: labelPosition.x, y: labelPosition.y - 2.5),
+                                     font: PageDrawing.font(7, bold: true), alignment: .centre, in: context)
+            } else {
+                PageDrawing.drawLabel(hazard.name, centredAt: labelPosition, fontSize: 7, in: context)
+            }
         }
         if printsCompass {
             // Points along the lines count too, because the middle of a long straight can pass close to a corner.
-            let playingLine = [start] + (measurements.centreline?.points ?? []) + measurements.shots.map(\.end) + [end]
+            let playingLine = [layout.start] + (measurements.centreline?.points ?? []) + measurements.shots.map(\.end) + [layout.end]
             var pointsAlongLine: [CGPoint] = []
             for (first, second) in zip(playingLine, playingLine.dropFirst()) {
                 for step in 0...20 {
@@ -111,8 +143,8 @@ enum HolePage {
                 }
             }
             let labelledPoints = measurements.hazards.map(\.polygon.centroid) + measurements.targets.map(\.position)
-            PageDrawing.drawCompass(north: orientation.rotated(CGPoint(x: 0, y: 1)), in: drawingArea,
-                                    awayFrom: (pointsAlongLine + labelledPoints).map(pagePosition), context: context)
+            PageDrawing.drawCompass(north: layout.orientation.rotated(CGPoint(x: 0, y: 1)), in: drawingArea,
+                                    awayFrom: (pointsAlongLine + labelledPoints).map(pagePosition), ink: ink, context: context)
         }
         context.restoreGState()
     }

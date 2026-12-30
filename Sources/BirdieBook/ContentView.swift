@@ -17,9 +17,9 @@ struct ContentView: View {
                     toolRow.padding([.horizontal, .bottom], 8)
                     CourseMapView(editor: editor)
                 case .hole:
-                    PDFPreview(data: PDFRenderer.pdf(of: [.hole(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass)]))
+                    PagePreview(page: .hole(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass), editor: editor)
                 case .green:
-                    PDFPreview(data: PDFRenderer.pdf(of: [.green(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass)]))
+                    PagePreview(page: .green(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass), editor: editor)
                 }
             }
         }
@@ -112,13 +112,19 @@ struct ContentView: View {
                 ProgressView().controlSize(.small)
                 Text("Importing from OpenStreetMap…").foregroundStyle(.secondary)
             }
+            if editor.isExporting {
+                ProgressView().controlSize(.small)
+                Text("Exporting…").foregroundStyle(.secondary)
+            }
             Spacer()
+            Toggle("Satellite", isOn: Binding(get: { editor.course.printsSatelliteImages }, set: editor.setPrintsSatelliteImages))
+                .help("Print satellite images on the hole and green pages")
             Toggle("Compass", isOn: Binding(get: { editor.course.printsCompass }, set: editor.setPrintsCompass))
-                .help("Print a north arrow on the hole and green pages")
+                .help("Print a compass on the hole and green pages")
                 .padding(.trailing, 8)
             Text("Export").foregroundStyle(.secondary)
             ForEach(Book.allCases, id: \.self) { book in
-                Button(book.rawValue) { editor.export(book) }
+                Button(book.rawValue) { editor.export(book) }.disabled(editor.isExporting)
             }
         }
     }
@@ -168,6 +174,32 @@ struct NewCourseSheet: View {
         }
         .padding(20)
         .frame(width: 380)
+    }
+}
+
+/// A page as it will be printed. The satellite image appears once it has been downloaded.
+struct PagePreview: View {
+    let page: BookPage
+    let editor: CourseEditor
+    @State private var loadedImage: (area: SatelliteArea, image: SatelliteImage)?
+
+    private var satelliteArea: SatelliteArea? { editor.course.printsSatelliteImages ? page.satelliteArea : nil }
+
+    var body: some View {
+        PDFPreview(data: PDFRenderer.pdf(of: [shownPage])).task(id: satelliteArea) {
+            guard let satelliteArea else { return }
+            do {
+                let image = try await SatelliteImage.load(satelliteArea)
+                if !Task.isCancelled { loadedImage = (satelliteArea, image) }
+            } catch {
+                if !Task.isCancelled { editor.message = "The satellite image could not be loaded.\n\n\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    private var shownPage: BookPage {
+        guard let loadedImage, loadedImage.area == satelliteArea else { return page }
+        return page.withSatelliteImage(loadedImage.image)
     }
 }
 
