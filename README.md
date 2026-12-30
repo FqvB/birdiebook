@@ -1,0 +1,161 @@
+# BirdieBook
+
+A Mac app for making yardage books for golf tournaments, for any course in the world. You mark up a course on a
+satellite map, and BirdieBook makes print-ready pages with carries, distances, elevation changes and green slopes.
+
+![A hole page and its green page on one A4 sheet](docs/sample-sheet.png)
+
+## Launch
+
+You need macOS 14 or later and Apple's command line tools. To install the tools, run `xcode-select --install`.
+
+```sh
+git clone https://github.com/FqvB/birdiebook.git
+cd birdiebook
+swift run
+```
+
+Always run it from the `birdiebook` folder, because your courses are kept there. The first start takes longer while
+the app is built. The map needs an internet connection.
+
+## Quick start
+
+1. Open the course menu at the top left and choose **New course…**
+2. Type the full course name, such as `Royal Melbourne Golf Club`, choose 9 or 18 holes and press **Create**.
+3. BirdieBook finds the course and imports what OpenStreetMap has. Check that the place it names is the right one.
+4. Go through each hole: set your tee, check the green outline, add missing bunkers, then add targets and notes.
+5. Add elevation data if you want green pages. See [Elevation data](#elevation-data).
+6. Press **Tournament book** or **Course book** to make the PDFs.
+
+The Millennium course in Vilamoura is included as an example.
+
+## Mark up a hole
+
+Choose a hole on the left, then a tool above the map.
+
+| Tool | What to do |
+|---|---|
+| Select | Click a shape to select it |
+| My tee | Click where you tee off. You can also drag the yellow marker |
+| Centreline | Click from the tee to the middle of the green, with a point at each bend |
+| Fairway, Green, Bunker, Water | Click around the edge |
+| Target | Click a spot, such as a layup, then type its name on the left |
+
+Press **Return** to finish a line or an outline. A hole has one centreline and one green, so drawing a new one
+replaces the old one.
+
+**To add a bunker quickly:** press **B**, click around the edge and press **Return**.
+
+**To correct a shape,** select it, then:
+
+- drag a white point to move it
+- click a faint dot between two points to add one (zoom in if you don't see the dots)
+- right-click a point and choose **Delete point**
+
+| Key | Action |
+|---|---|
+| B | Start a bunker |
+| Return | Finish the shape |
+| Escape | Cancel the shape |
+| Delete | Delete the selected shape, or the last point while drawing |
+| ⌘Z | Undo |
+
+If a key does nothing, you are probably still typing in the notes. Click the map first.
+
+Everything is saved as you work.
+
+## Read the pages
+
+**Hole page**
+
+- **Length** runs from your tee along the centreline.
+- **Carry** is the straight-line distance from your tee to the front and far edge of each hazard. Past a dogleg it is
+  shorter than the distance you would play. Water beside the hole gives a wide range.
+- **Green** gives the distance from each target to the front, middle and back of the green.
+- **Elevation change** is positive when the green is higher.
+
+**Green page**
+
+- The direction you approach from is at the bottom of the page.
+- Colours show the slope in percent, and arrows point downhill. No arrow means the slope is under 0.5 %.
+- Contours are 10 cm apart, with a heavier line every 50 cm. The grid is 5 m.
+- H and L are the highest and lowest points inside the outline.
+- The scale is always 1:480. A green too large for the page is cut off, never shrunk.
+
+If steep red ground shows inside the outline, the outline is probably too big. Correct it on the map, because it also
+changes the depth, the width, and H and L.
+
+## Elevation data
+
+Green pages and elevation changes need detailed ground heights, usually from a national LiDAR survey. Look for a
+**terrain model** (DTM), not a surface model, as GeoTIFF with heights in metres. A 50 cm or 1 m grid works best.
+Without this data the pages say "No terrain data" and everything else still works.
+
+1. Install GDAL once with `brew install gdal`. If Homebrew reports a conflict, install it inside this folder instead:
+
+   ```sh
+   brew install micromamba
+   micromamba create -p ./.gdal -c conda-forge gdal
+   ```
+
+2. Put the `.tif` files in the course's `tiles` folder, such as `courses/Millennium/tiles`. Create it if needed.
+3. Run the script with the course folder and the name to credit for the data:
+
+   ```sh
+   ./prepare_terrain.sh "courses/Millennium" "Direção-Geral do Território (DGT)"
+   ```
+
+4. Restart BirdieBook.
+
+If only some greens say "No terrain data", a tile is missing. Add it and run the script again.
+
+## Make and print the books
+
+| Book | Contents |
+|---|---|
+| Tournament book | Each hole page facing its green page |
+| Course book | Hole pages only, with no slopes or contours. Elevation changes are included |
+
+Each button makes two PDFs in the course's `exports` folder:
+
+- the book itself, with pages of 4.25 × 7 inches
+- an A4 version with two pages per sheet, cut marks and a check line
+
+**To print the A4 version:**
+
+1. Print one sheet single-sided at **100 %** or "actual size". Do not use "fit to page".
+2. Measure the check line. It must be exactly 50 mm. If it isn't, change the print scale and try again.
+3. Print the rest and cut along the marks.
+
+Check with the organisers which book the rules of your competition allow.
+
+To export the books of every course without opening the app, run `swift run BirdieBook --export`.
+
+## Your files
+
+Each course is a folder in `courses`:
+
+| File | Contents |
+|---|---|
+| `course.json` | Your shapes, tees, targets and notes. Back this up |
+| `tiles` | The elevation files you downloaded |
+| `terrain.bin`, `terrain.hdr`, `terrain_credit.txt` | Made by `prepare_terrain.sh` |
+| `exports` | Your PDFs |
+
+These stay on your Mac and are not added to git. To delete a course, quit BirdieBook and delete its folder.
+
+## If something goes wrong
+
+- **The wrong place was found.** Move the map to the right place, open the course menu and choose
+  **Import from OpenStreetMap**. This works only while the course is empty. If shapes were already imported, delete the
+  course folder and create the course again.
+- **Holes are missing or mixed up.** OpenStreetMap is incomplete for some courses. At clubs with several courses, holes
+  from different ones can be mixed, so check each hole and redraw what is wrong.
+- **"OpenStreetMap is busy".** Wait a minute, then choose **Import from OpenStreetMap** in the course menu.
+- **The course could not be loaded.** `course.json` is damaged. BirdieBook leaves it alone and saves nothing until you
+  repair the file or restore a backup.
+
+## Data
+
+Map data © OpenStreetMap contributors, available under the [Open Database License](https://www.openstreetmap.org/copyright).
+Terrain data in the sample page: Direção-Geral do Território (DGT).
