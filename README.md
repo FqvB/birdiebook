@@ -99,8 +99,10 @@ only a few. Everything you don't mark is drawn as rough.
 **To correct a shape,** select it, then:
 
 - drag a white point to move it
-- click a faint dot between two points to add one (zoom in if you don't see the dots)
-- right-click a point and choose **Delete point**
+- drag a side to add a point there and pull it into place
+- hold **Shift** and click a point to delete it
+
+This also works on a shape you are still drawing.
 
 | Key | Action |
 |---|---|
@@ -110,8 +112,9 @@ only a few. Everything you don't mark is drawn as rough.
 | S | Start a shot plan |
 | Return | Finish the shape |
 | Escape | Cancel the shape |
-| Delete | Delete the selected shape, or the last point while drawing |
+| Delete | Delete the selected shape, or undo the last step while drawing |
 | ⌘Z | Undo |
+| ⇧⌘Z | Redo |
 | ⌘, | Open the settings |
 
 If a key does nothing, you are probably still typing in the notes. Click the map first.

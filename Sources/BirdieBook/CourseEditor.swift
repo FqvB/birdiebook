@@ -48,6 +48,9 @@ enum DraggablePoint: Hashable {
     case shapePoint(shapeID: UUID, pointIndex: Int)
     /// A point of the shape that is still being drawn.
     case drawnPoint(pointIndex: Int)
+    /// A side that gets a new point when it is dragged. The index is that of the new point.
+    case shapeSide(shapeID: UUID, newPointIndex: Int)
+    case drawnSide(newPointIndex: Int)
 }
 
 @MainActor
@@ -79,7 +82,15 @@ final class CourseEditor: ObservableObject {
     var mapCentre: GeographicPoint?
 
     /// Earlier versions of the course with the hole that was being edited, newest last.
-    private var undoHistory: [(holeNumber: Int, holes: [GolfHole])] = []
+    @Published private var undoHistory: [CourseVersion] = []
+    @Published private var redoHistory: [CourseVersion] = []
+    /// The same for the shape that is being drawn.
+    @Published private var drawingUndoHistory: [Drawing] = []
+    @Published private var drawingRedoHistory: [Drawing] = []
+
+    private typealias CourseVersion = (holeNumber: Int, holes: [GolfHole])
+    private typealias Drawing = (points: [GeographicPoint], colourOutline: ColourOutline?, tolerance: Double)
+
     /// Stays false when course.json could not be read, so that a damaged file is never overwritten.
     private var isSavingAllowed = false
     private var isDragging = false
@@ -98,6 +109,7 @@ final class CourseEditor: ObservableObject {
     func open(_ newFolder: CourseFolder) {
         finishDrawing()
         undoHistory = []
+        redoHistory = []
         selectedShapeID = nil
         isSavingAllowed = false
         folder = newFolder
@@ -175,7 +187,8 @@ final class CourseEditor: ObservableObject {
 
     var hole: GolfHole { course.holes[selectedHoleNumber - 1] }
     var selectedShape: CourseShape? { hole.shapes.first { $0.id == selectedShapeID } }
-    var canUndo: Bool { !pointsBeingDrawn.isEmpty || !undoHistory.isEmpty }
+    var canUndo: Bool { !drawingUndoHistory.isEmpty || !undoHistory.isEmpty }
+    var canRedo: Bool { !drawingRedoHistory.isEmpty || (drawingUndoHistory.isEmpty && !redoHistory.isEmpty) }
 
     /// Trees already drawn are never mixed with imported ones.
     var canImportTrees: Bool {
@@ -212,7 +225,17 @@ final class CourseEditor: ObservableObject {
         save()
     }
 
-    private func recordUndo() { undoHistory.append((selectedHoleNumber, course.holes)) }
+    private func recordUndo() {
+        undoHistory.append((selectedHoleNumber, course.holes))
+        redoHistory = []
+    }
+
+    private var drawing: Drawing { (pointsBeingDrawn, colourOutline, edgeTolerance) }
+
+    private func recordDrawingUndo() {
+        drawingUndoHistory.append(drawing)
+        drawingRedoHistory = []
+    }
 
     private func save() {
         guard isSavingAllowed, let folder else { return }
@@ -244,6 +267,7 @@ final class CourseEditor: ObservableObject {
 
     func setLabelOfSelectedShape(_ label: String) {
         guard let index = hole.shapes.firstIndex(where: { $0.id == selectedShapeID }) else { return }
+        redoHistory = [] // Redoing an older change would bring back the older label.
         changeHole(recordingUndo: false) { $0.shapes[index].label = label }
     }
 
@@ -253,19 +277,43 @@ final class CourseEditor: ObservableObject {
         selectedShapeID = nil
     }
 
-    /// Takes back the last clicked point while drawing, otherwise the last change to the course.
+    /// Takes back the last change to the shape being drawn, otherwise the last change to the course.
     func undo() {
-        if colourOutline != nil {
-            stopFindingEdge()
-            pointsBeingDrawn = []
-        } else if !pointsBeingDrawn.isEmpty {
-            pointsBeingDrawn.removeLast()
-        } else if var previous = undoHistory.popLast() {
-            selectHole(previous.holeNumber)
-            for index in previous.holes.indices { previous.holes[index].notes = course.holes[index].notes }
-            course.holes = previous.holes
-            save()
+        if let previous = drawingUndoHistory.popLast() {
+            drawingRedoHistory.append(drawing)
+            restore(previous)
+        } else if let previous = undoHistory.popLast() {
+            redoHistory.append((previous.holeNumber, course.holes))
+            restore(previous)
         }
+    }
+
+    func redo() {
+        guard canRedo else { return }
+        if let next = drawingRedoHistory.popLast() {
+            drawingUndoHistory.append(drawing)
+            restore(next)
+        } else if let next = redoHistory.popLast() {
+            undoHistory.append((next.holeNumber, course.holes))
+            restore(next)
+        }
+    }
+
+    private func restore(_ drawing: Drawing) {
+        stopFindingEdge()
+        pointsBeingDrawn = drawing.points
+        colourOutline = drawing.colourOutline
+        edgeTolerance = drawing.tolerance
+    }
+
+    private func restore(_ version: CourseVersion) {
+        let selectedShapeID = selectedShapeID
+        selectHole(version.holeNumber)
+        var holes = version.holes
+        for index in holes.indices { holes[index].notes = course.holes[index].notes }
+        course.holes = holes
+        if hole.shapes.contains(where: { $0.id == selectedShapeID }) { self.selectedShapeID = selectedShapeID }
+        save()
     }
 
     // MARK: Pages
@@ -325,25 +373,39 @@ final class CourseEditor: ObservableObject {
         case .tree: // The tool stays active, so that a row of trees takes one click each.
             changeHole { $0.shapes.append(CourseShape(kind: .tree, points: [point])) }
         case .measurement: // Stays active too. The new line is selected, so that its ends can be dragged.
-            pointsBeingDrawn.append(point)
+            addDrawnPoint(point)
             selectedShapeID = nil
             guard pointsBeingDrawn.count == 2 else { return }
             let measurement = CourseShape(kind: .measurement, points: pointsBeingDrawn)
-            pointsBeingDrawn = []
+            clearDrawing()
             changeHole { $0.shapes.append(measurement) }
             selectedShapeID = measurement.id
         case .bunker, .green, .water:
             // Points already clicked one by one are never replaced.
-            if findsEdges, pointsBeingDrawn.isEmpty || colourOutline != nil { findEdge(around: point) } else { pointsBeingDrawn.append(point) }
+            if findsEdges, pointsBeingDrawn.isEmpty || colourOutline != nil { findEdge(around: point) } else { addDrawnPoint(point) }
         default:
-            pointsBeingDrawn.append(point)
+            addDrawnPoint(point)
         }
+    }
+
+    private func addDrawnPoint(_ point: GeographicPoint) {
+        recordDrawingUndo()
+        pointsBeingDrawn.append(point)
+    }
+
+    private func clearDrawing() {
+        stopFindingEdge()
+        pointsBeingDrawn = []
+        drawingUndoHistory = []
+        drawingRedoHistory = []
+        isDragging = false
     }
 
     // MARK: Finding edges
 
     private func findEdge(around place: GeographicPoint) {
         guard let kind = activeTool.drawnShapeKind, let area = ColourOutline.photoArea(for: kind, around: place) else { return }
+        recordDrawingUndo()
         stopFindingEdge()
         pointsBeingDrawn = []
         isFindingEdge = true
@@ -390,8 +452,7 @@ final class CourseEditor: ObservableObject {
 
     /// Keeps the shape being drawn if it has enough points, otherwise drops it.
     func finishDrawing() {
-        stopFindingEdge()
-        defer { pointsBeingDrawn = [] }
+        defer { clearDrawing() }
         guard let kind = activeTool.drawnShapeKind, pointsBeingDrawn.count >= kind.minimumPointCount else { return }
         let newShape = CourseShape(kind: kind, points: pointsBeingDrawn)
         changeHole { hole in
@@ -404,26 +465,38 @@ final class CourseEditor: ObservableObject {
     }
 
     func cancelDrawing() {
-        stopFindingEdge()
-        pointsBeingDrawn = []
+        clearDrawing()
         activeTool = .select
         selectedShapeID = nil
     }
 
     func drag(_ draggedPoint: DraggablePoint, to location: GeographicPoint) {
-        if case let .drawnPoint(pointIndex) = draggedPoint {
-            // The point can disappear during the drag, when Return or Escape is pressed.
+        let isStarting = !isDragging
+        switch draggedPoint {
+        case let .drawnPoint(pointIndex), let .drawnSide(pointIndex):
+            // The shape can disappear during the drag, when Return or Escape is pressed.
+            guard !pointsBeingDrawn.isEmpty, pointIndex <= pointsBeingDrawn.count else { return }
+            if isStarting {
+                recordDrawingUndo()
+                if case .drawnSide = draggedPoint { pointsBeingDrawn.insert(location, at: pointIndex) }
+            }
+            isDragging = true
             if pointsBeingDrawn.indices.contains(pointIndex) { pointsBeingDrawn[pointIndex] = location }
             return
+        case .myTee, .shapePoint, .shapeSide:
+            if isStarting { recordUndo() }
+            isDragging = true
         }
-        if !isDragging { recordUndo() }
-        isDragging = true
         switch draggedPoint {
         case .myTee:
             course.holes[selectedHoleNumber - 1].myTee = location
         case let .shapePoint(shapeID, pointIndex):
             changePoints(ofShape: shapeID) { $0[pointIndex] = location }
-        case .drawnPoint: break
+        case let .shapeSide(shapeID, newPointIndex):
+            changePoints(ofShape: shapeID) { points in
+                if isStarting { points.insert(location, at: newPointIndex) } else { points[newPointIndex] = location }
+            }
+        case .drawnPoint, .drawnSide: break
         }
     }
 
@@ -443,7 +516,16 @@ final class CourseEditor: ObservableObject {
         save()
     }
 
+    func deleteDrawnPoint(at pointIndex: Int) {
+        guard pointsBeingDrawn.indices.contains(pointIndex) else { return }
+        recordDrawingUndo()
+        pointsBeingDrawn.remove(at: pointIndex)
+    }
+
+    /// Does nothing when the shape would have too few points left.
     func deletePoint(at pointIndex: Int, inShape shapeID: UUID) {
+        guard let shape = hole.shapes.first(where: { $0.id == shapeID }), shape.points.indices.contains(pointIndex),
+              shape.points.count > shape.kind.minimumPointCount else { return }
         recordUndo()
         changePoints(ofShape: shapeID) { $0.remove(at: pointIndex) }
         save()
@@ -495,7 +577,7 @@ final class CourseEditor: ObservableObject {
         let character = event.charactersIgnoringModifiers?.lowercased()
 
         if modifiers == .command, character == "z" {
-            undo()
+            if event.modifierFlags.contains(.shift) { redo() } else { undo() }
             return true
         }
         guard modifiers.isEmpty, visiblePage == .map else { return false }

@@ -176,20 +176,21 @@ struct CourseMapView: View {
     /// Handles sit above the map instead of inside it, so dragging one does not pan the map.
     @ViewBuilder
     private func dragHandles(_ mapProxy: MapProxy) -> some View {
-        ForEach(Array((hidesDrawnPoints(mapProxy) ? [] : editor.pointsBeingDrawn).enumerated()), id: \.offset) { pointIndex, point in
-            handle(for: .drawnPoint(pointIndex: pointIndex), at: point, mapProxy) {
-                Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
+        if !hidesDrawnPoints(mapProxy) {
+            if let kind = editor.activeTool.drawnShapeKind {
+                sides(of: editor.pointsBeingDrawn, kind: kind, isDrawn: true, mapProxy) { .drawnSide(newPointIndex: $0) }
+            }
+            ForEach(Array(editor.pointsBeingDrawn.enumerated()), id: \.offset) { pointIndex, point in
+                pointHandle(for: .drawnPoint(pointIndex: pointIndex), at: point, mapProxy) { editor.deleteDrawnPoint(at: pointIndex) }
             }
         }
-        if let shape = editor.selectedShape { addPointDots(for: shape, mapProxy) }
+        if let shape = editor.selectedShape {
+            sides(of: shape.points, kind: shape.kind, isDrawn: false, mapProxy) { .shapeSide(shapeID: shape.id, newPointIndex: $0) }
+        }
         ForEach(shapesWithHandles) { shape in
             ForEach(shape.points.indices, id: \.self) { pointIndex in
-                handle(for: .shapePoint(shapeID: shape.id, pointIndex: pointIndex), at: shape.points[pointIndex], mapProxy) {
-                    Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
-                        .contextMenu {
-                            Button("Delete point") { editor.deletePoint(at: pointIndex, inShape: shape.id) }
-                                .disabled(shape.points.count <= shape.kind.minimumPointCount)
-                        }
+                pointHandle(for: .shapePoint(shapeID: shape.id, pointIndex: pointIndex), at: shape.points[pointIndex], mapProxy) {
+                    editor.deletePoint(at: pointIndex, inShape: shape.id)
                 }
             }
         }
@@ -245,10 +246,10 @@ struct CourseMapView: View {
         let landedShotCount: Int
         switch point {
         case .myTee: landedShotCount = 0
-        case let .shapePoint(shapeID, pointIndex):
+        case let .shapePoint(shapeID, pointIndex), let .shapeSide(shapeID, pointIndex):
             guard shapeID == editor.hole.firstShape(ofKind: .shotPlan)?.id else { return nil }
             landedShotCount = pointIndex + 1
-        case let .drawnPoint(pointIndex):
+        case let .drawnPoint(pointIndex), let .drawnSide(pointIndex):
             guard editor.activeTool == .shotPlan else { return nil }
             landedShotCount = pointIndex + 1
         }
@@ -267,46 +268,83 @@ struct CourseMapView: View {
         return lines
     }
 
-    /// Dots halfway between points. Clicking one adds a point there. They are hidden where points are close together.
-    private func addPointDots(for shape: CourseShape, _ mapProxy: MapProxy) -> some View {
-        let segmentCount = shape.kind.isSinglePoint || shape.kind == .measurement ? 0 : (shape.kind.isPolygon ? shape.points.count : shape.points.count - 1)
-        return ForEach(0..<segmentCount, id: \.self) { index in
-            let start = shape.points[index], end = shape.points[(index + 1) % shape.points.count]
-            let middle = GeographicPoint(latitude: (start.latitude + end.latitude) / 2, longitude: (start.longitude + end.longitude) / 2)
-            if let startPosition = mapProxy.convert(start.coordinate, to: Self.mapSpace),
-               let endPosition = mapProxy.convert(end.coordinate, to: Self.mapSpace),
-               distanceBetween(startPosition, endPosition) > 20 {
-                Circle().fill(.white.opacity(0.45)).stroke(.black.opacity(0.6), lineWidth: 1).frame(width: 8, height: 8)
-                    .contentShape(Circle())
-                    .onTapGesture { editor.insertPoint(middle, at: index + 1, inShape: shape.id) }
-                    .help("Add a point")
-                    .position(x: (startPosition.x + endPosition.x) / 2, y: (startPosition.y + endPosition.y) / 2)
+    /// The sides of a shape. Dragging one adds a point there, and so does clicking the dot in its middle.
+    @ViewBuilder
+    private func sides(of points: [GeographicPoint], kind: CourseShapeKind, isDrawn: Bool, _ mapProxy: MapProxy,
+                       draggablePoint: @escaping (_ newPointIndex: Int) -> DraggablePoint) -> some View {
+        // The first shot starts at my tee, which is not one of the points of the plan.
+        let start = kind == .shotPlan ? [editor.hole.myTee].compactMap { $0 } : []
+        let corners = start + points
+        // An outline that is still being clicked has no last side yet.
+        let isClosed = kind.isPolygon && (!isDrawn || editor.colourOutline != nil)
+        let sideCount = kind.isSinglePoint || kind == .measurement ? 0 : (isClosed ? corners.count : max(corners.count - 1, 0))
+        ForEach(0..<sideCount, id: \.self) { index in
+            let newPointIndex = index + 1 - start.count
+            if let first = mapProxy.convert(corners[index].coordinate, to: Self.mapSpace),
+               let second = mapProxy.convert(corners[(index + 1) % corners.count].coordinate, to: Self.mapSpace) {
+                let line = Path { path in
+                    path.move(to: first)
+                    path.addLine(to: second)
+                }
+                let middle = CGPoint(x: (first.x + second.x) / 2, y: (first.y + second.y) / 2)
+                Color.clear
+                    .contentShape(line.strokedPath(StrokeStyle(lineWidth: 12)))
+                    .onTapGesture(coordinateSpace: Self.mapSpace) { location in
+                        // A click on a line still counts as a click on the map.
+                        if let coordinate = mapProxy.convert(location, from: Self.mapSpace) { editor.handleMapClick(at: GeographicPoint(coordinate)) }
+                    }
+                    .gesture(dragGesture(for: draggablePoint(newPointIndex), mapProxy))
+                if !isDrawn, distanceBetween(first, second) > 20 {
+                    Circle().fill(.white.opacity(0.45)).stroke(.black.opacity(0.6), lineWidth: 1).frame(width: 8, height: 8)
+                        .contentShape(Circle())
+                        .onTapGesture {
+                            if let coordinate = mapProxy.convert(middle, from: Self.mapSpace), let shape = editor.selectedShape {
+                                editor.insertPoint(GeographicPoint(coordinate), at: newPointIndex, inShape: shape.id)
+                            }
+                        }
+                        .gesture(dragGesture(for: draggablePoint(newPointIndex), mapProxy))
+                        .help("Drag or click to add a point")
+                        .position(middle)
+                }
             }
+        }
+    }
+
+    private func pointHandle(for draggablePoint: DraggablePoint, at point: GeographicPoint, _ mapProxy: MapProxy,
+                             delete: @escaping () -> Void) -> some View {
+        handle(for: draggablePoint, at: point, mapProxy) {
+            Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
+                .contextMenu { Button("Delete point", action: delete) }
+        } onShiftClick: {
+            delete()
         }
     }
 
     @ViewBuilder
     private func handle(for draggablePoint: DraggablePoint, at point: GeographicPoint, _ mapProxy: MapProxy,
-                        @ViewBuilder content: () -> some View) -> some View {
+                        @ViewBuilder content: () -> some View, onShiftClick: @escaping () -> Void = {}) -> some View {
         if let position = mapProxy.convert(point.coordinate, to: Self.mapSpace) {
             content()
                 .padding(4) // Makes small dots easier to grab.
                 .contentShape(Circle())
-                .gesture(
-                    DragGesture(minimumDistance: 2, coordinateSpace: Self.mapSpace)
-                        .onChanged { drag in
-                            if let coordinate = mapProxy.convert(drag.location, from: Self.mapSpace) {
-                                editor.drag(draggablePoint, to: GeographicPoint(coordinate))
-                                currentDrag = (draggablePoint, drag.location)
-                            }
-                        }
-                        .onEnded { _ in
-                            editor.endDrag()
-                            currentDrag = nil
-                        }
-                )
+                .gesture(dragGesture(for: draggablePoint, mapProxy))
+                .simultaneousGesture(TapGesture().modifiers(.shift).onEnded(onShiftClick))
                 .position(position)
         }
+    }
+
+    private func dragGesture(for draggablePoint: DraggablePoint, _ mapProxy: MapProxy) -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: Self.mapSpace)
+            .onChanged { drag in
+                if let coordinate = mapProxy.convert(drag.location, from: Self.mapSpace) {
+                    editor.drag(draggablePoint, to: GeographicPoint(coordinate))
+                    currentDrag = (draggablePoint, drag.location)
+                }
+            }
+            .onEnded { _ in
+                editor.endDrag()
+                currentDrag = nil
+            }
     }
 
     // MARK: Camera

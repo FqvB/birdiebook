@@ -25,7 +25,7 @@ struct BirdieBookApp: App {
 
     var body: some Scene {
         Window("BirdieBook", id: "main") {
-            ContentView(editor: editor).frame(minWidth: 1100, minHeight: 700)
+            ContentView(editor: editor).frame(minWidth: 1180, minHeight: 700)
         }
         Settings { SettingsView(editor: editor) }
     }

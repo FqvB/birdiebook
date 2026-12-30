@@ -95,7 +95,7 @@ struct ContentView: View {
         switch editor.activeTool {
         case .select: editor.selectedShape == nil
             ? "Click a shape to select it. Press B to add a bunker."
-            : "Drag a point to move it. Zoom in and click a faint dot to add one. Right-click a point to delete it."
+            : "Drag a point to move it. Drag a side to add a point. Shift-click a point to delete it."
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
         case .shotPlan: "Click where each shot lands, starting with the tee shot. Drag a point to move it. Press Return to finish."
@@ -125,6 +125,10 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            Button("Undo", systemImage: "arrow.uturn.backward", action: editor.undo)
+                .labelStyle(.iconOnly).help("Undo (⌘Z)").disabled(!editor.canUndo)
+            Button("Redo", systemImage: "arrow.uturn.forward", action: editor.redo)
+                .labelStyle(.iconOnly).help("Redo (⇧⌘Z)").disabled(!editor.canRedo)
             if editor.isImporting {
                 ProgressView().controlSize(.small)
                 Text("Importing from OpenStreetMap…").foregroundStyle(.secondary)
@@ -169,9 +173,7 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            Spacer()
-            Button("Undo", systemImage: "arrow.uturn.backward", action: editor.undo)
-                .labelStyle(.iconOnly).help("Undo").disabled(!editor.canUndo)
+            Spacer(minLength: 0)
         }
     }
 }
