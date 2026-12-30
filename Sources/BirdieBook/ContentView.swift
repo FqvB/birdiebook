@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 
 struct ContentView: View {
@@ -9,8 +10,13 @@ struct ContentView: View {
             sidebar.frame(width: 260)
             Divider()
             VStack(spacing: 0) {
-                toolRow.padding(8)
-                CourseMapView(editor: editor)
+                pageRow.padding(8)
+                if editor.isShowingHolePage {
+                    PDFPreview(data: PDFRenderer.pdf(of: [.hole(editor.hole)]))
+                } else {
+                    toolRow.padding([.horizontal, .bottom], 8)
+                    CourseMapView(editor: editor)
+                }
             }
         }
         .navigationTitle("Hole \(editor.selectedHoleNumber)")
@@ -70,6 +76,23 @@ struct ContentView: View {
         }
     }
 
+    private var pageRow: some View {
+        HStack {
+            Picker("View", selection: Binding(get: { editor.isShowingHolePage }, set: editor.showHolePage)) {
+                Text("Map").tag(false)
+                Text("Hole page").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            Spacer()
+            Text("Export").foregroundStyle(.secondary)
+            ForEach(Book.allCases, id: \.self) { book in
+                Button(book.rawValue) { editor.export(book) }
+            }
+        }
+    }
+
     private var toolRow: some View {
         HStack {
             Picker("Tool", selection: Binding(get: { editor.activeTool }, set: editor.selectTool)) {
@@ -80,5 +103,20 @@ struct ContentView: View {
             Spacer()
             Button("Undo", systemImage: "arrow.uturn.backward", action: editor.undo).disabled(!editor.canUndo)
         }
+    }
+}
+
+struct PDFPreview: NSViewRepresentable {
+    let data: Data
+
+    func makeNSView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.displayMode = .singlePage // Fits the whole page instead of its width.
+        view.autoScales = true
+        return view
+    }
+
+    func updateNSView(_ view: PDFView, context: Context) {
+        view.document = PDFDocument(data: data)
     }
 }

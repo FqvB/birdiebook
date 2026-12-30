@@ -38,11 +38,12 @@ final class CourseEditor: ObservableObject {
     @Published private(set) var selectedHoleNumber = 1
     @Published private(set) var activeTool = EditorTool.select
     @Published private(set) var pointsBeingDrawn: [GeographicPoint] = []
+    @Published private(set) var isShowingHolePage = false
     @Published var selectedShapeID: UUID?
     @Published var errorMessage: String?
 
-    /// Earlier versions of single holes, newest last.
-    private var undoHistory: [GolfHole] = []
+    /// Earlier versions of the course with the hole that was being edited, newest last.
+    private var undoHistory: [(holeNumber: Int, holes: [GolfHole])] = []
     /// Stays false when course.json could not be read, so that a damaged file is never overwritten.
     private var isSavingAllowed = false
     private var isDragging = false
@@ -63,10 +64,12 @@ final class CourseEditor: ObservableObject {
     // MARK: Changing the course
 
     private func changeHole(recordingUndo: Bool = true, _ change: (inout GolfHole) -> Void) {
-        if recordingUndo { undoHistory.append(hole) }
+        if recordingUndo { recordUndo() }
         change(&course.holes[selectedHoleNumber - 1])
         save()
     }
+
+    private func recordUndo() { undoHistory.append((selectedHoleNumber, course.holes)) }
 
     private func save() {
         guard isSavingAllowed else { return }
@@ -96,10 +99,27 @@ final class CourseEditor: ObservableObject {
     func undo() {
         if !pointsBeingDrawn.isEmpty {
             pointsBeingDrawn.removeLast()
-        } else if var previousHole = undoHistory.popLast() {
-            selectHole(previousHole.number)
-            previousHole.notes = hole.notes
-            changeHole(recordingUndo: false) { $0 = previousHole }
+        } else if var previous = undoHistory.popLast() {
+            selectHole(previous.holeNumber)
+            for index in previous.holes.indices { previous.holes[index].notes = course.holes[index].notes }
+            course.holes = previous.holes
+            save()
+        }
+    }
+
+    // MARK: Pages
+
+    func showHolePage(_ isShowing: Bool) {
+        selectTool(.select)
+        isShowingHolePage = isShowing
+    }
+
+    func export(_ book: Book) {
+        finishDrawing()
+        do {
+            NSWorkspace.shared.activateFileViewerSelecting(try book.export(course))
+        } catch {
+            errorMessage = "\(book.rawValue) could not be exported.\n\n\(error.localizedDescription)"
         }
     }
 
@@ -158,19 +178,25 @@ final class CourseEditor: ObservableObject {
     }
 
     func drag(_ draggedPoint: DraggablePoint, to location: GeographicPoint) {
-        changeHole(recordingUndo: !isDragging) { hole in
-            switch draggedPoint {
-            case .myTee:
-                hole.myTee = location
-            case let .shapePoint(shapeID, pointIndex):
-                guard let shapeIndex = hole.shapes.firstIndex(where: { $0.id == shapeID }) else { return }
-                hole.shapes[shapeIndex].points[pointIndex] = location
+        if !isDragging { recordUndo() }
+        isDragging = true
+        switch draggedPoint {
+        case .myTee:
+            course.holes[selectedHoleNumber - 1].myTee = location
+        case let .shapePoint(shapeID, pointIndex):
+            for holeIndex in course.holes.indices {
+                for shapeIndex in course.holes[holeIndex].shapes.indices
+                where course.holes[holeIndex].shapes[shapeIndex].id == shapeID {
+                    course.holes[holeIndex].shapes[shapeIndex].points[pointIndex] = location
+                }
             }
         }
-        isDragging = true
     }
 
-    func endDrag() { isDragging = false }
+    func endDrag() {
+        isDragging = false
+        save()
+    }
 
     /// The smallest shape under a click, so that a bunker inside a fairway can be picked.
     private func shape(at point: GeographicPoint) -> CourseShape? {
@@ -204,7 +230,7 @@ final class CourseEditor: ObservableObject {
             undo()
             return true
         }
-        guard modifiers.isEmpty else { return false }
+        guard modifiers.isEmpty, !isShowingHolePage else { return false }
         switch character {
         case "b":
             selectTool(.bunker)

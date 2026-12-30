@@ -73,6 +73,8 @@ enum CourseFile {
             throw ImportError(errorDescription: "\(url.lastPathComponent) is not a GeoJSON feature collection.")
         }
         var course = GolfCourse()
+        /// Water listed under several holes shares one id, so that moving a point moves it on all of them.
+        var shapeIDs: [String: UUID] = [:]
         for (featureIndex, feature) in features.enumerated() {
             let properties = feature["properties"] as? [String: Any]
             let geometry = feature["geometry"] as? [String: Any]
@@ -88,7 +90,12 @@ enum CourseFile {
             var points = coordinates.map { GeographicPoint(latitude: $0[1], longitude: $0[0]) }
             if kind.isPolygon, points.count > 1, points.first == points.last { points.removeLast() }
 
-            course.holes[holeNumber - 1].shapes.append(CourseShape(kind: kind, points: points))
+            var shape = CourseShape(kind: kind, points: points)
+            if kind == .water, let mapIdentifier = properties?["osm_way"] as? String {
+                shape.id = shapeIDs[mapIdentifier] ?? shape.id
+                shapeIDs[mapIdentifier] = shape.id
+            }
+            course.holes[holeNumber - 1].shapes.append(shape)
             if kind == .centreline {
                 course.holes[holeNumber - 1].myTee = points.first
                 course.holes[holeNumber - 1].par = properties?["par"] as? Int ?? 4

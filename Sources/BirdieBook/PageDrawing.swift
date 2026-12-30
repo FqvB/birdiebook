@@ -1,0 +1,77 @@
+import AppKit
+import CoreText
+
+/// Text and line helpers. Pages use native PDF coordinates: points, with y pointing up.
+enum PageDrawing {
+    enum Alignment { case left, centre, right }
+
+    static func font(_ size: CGFloat, bold: Bool = false) -> NSFont {
+        .monospacedDigitSystemFont(ofSize: size, weight: bold ? .bold : .regular)
+    }
+
+    static func drawText(_ text: String, at baseline: CGPoint, font: NSFont, colour: NSColor = .black,
+                         alignment: Alignment = .left, maximumWidth: CGFloat = .infinity, in context: CGContext) {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colour]
+        var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        if CTLineGetTypographicBounds(line, nil, nil, nil) > maximumWidth {
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+            line = CTLineCreateTruncatedLine(line, maximumWidth, .end, ellipsis) ?? line
+        }
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+        let offset = alignment == .left ? 0 : (alignment == .centre ? width / 2 : width)
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: baseline.x - offset, y: baseline.y)
+        CTLineDraw(line, context)
+    }
+
+    /// Draws wrapped text from the top of an area, shrinking it if needed, and returns the height used.
+    static func drawWrappedText(_ text: String, in area: CGRect, fontSize: CGFloat, context: CGContext) -> CGFloat {
+        var size = fontSize
+        while true {
+            let string = NSAttributedString(string: text, attributes: [.font: font(size), .foregroundColor: NSColor.black])
+            let framesetter = CTFramesetterCreateWithAttributedString(string)
+            let neededSize = CTFramesetterSuggestFrameSizeWithConstraints(
+                framesetter, CFRange(), nil, CGSize(width: area.width, height: .greatestFiniteMagnitude), nil)
+            if neededSize.height <= area.height || size <= 4 {
+                context.textMatrix = .identity
+                CTFrameDraw(CTFramesetterCreateFrame(framesetter, CFRange(), CGPath(rect: area, transform: nil), nil), context)
+                return min(neededSize.height, area.height)
+            }
+            size -= 0.5
+        }
+    }
+
+    static func drawLine(from start: CGPoint, to end: CGPoint, width: CGFloat = 0.5, colour: NSColor = .black,
+                         in context: CGContext) {
+        context.setStrokeColor(colour.cgColor)
+        context.setLineWidth(width)
+        context.strokeLineSegments(between: [start, end])
+    }
+
+    static func path(through points: [CGPoint], isClosed: Bool) -> CGPath {
+        let path = CGMutablePath()
+        path.addLines(between: points)
+        if isClosed { path.closeSubpath() }
+        return path
+    }
+}
+
+/// Turns the ground so that a chosen direction points up the page.
+struct PageOrientation {
+    let up: CGPoint
+
+    /// Falls back to north when the two points coincide.
+    init(from start: CGPoint, towards end: CGPoint) {
+        let distance = distanceBetween(start, end)
+        up = distance > 0.01 ? CGPoint(x: (end.x - start.x) / distance, y: (end.y - start.y) / distance) : CGPoint(x: 0, y: 1)
+    }
+
+    func rotated(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x * up.y - point.y * up.x, y: point.x * up.x + point.y * up.y)
+    }
+}
+
+func boundingBox(of points: [CGPoint]) -> CGRect {
+    guard let first = points.first else { return .zero }
+    return points.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+}
