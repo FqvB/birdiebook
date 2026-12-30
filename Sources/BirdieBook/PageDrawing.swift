@@ -48,6 +48,31 @@ enum PageDrawing {
         context.strokeLineSegments(between: [start, end])
     }
 
+    /// A north arrow in the corner of an area that is farthest from the points to keep clear.
+    static func drawCompass(north: CGPoint, in area: CGRect, awayFrom points: [CGPoint], context: CGContext) {
+        let radius: CGFloat = 12
+        let places = area.insetBy(dx: radius + 4, dy: radius + 4)
+        let corners = [CGPoint(x: places.maxX, y: places.maxY), CGPoint(x: places.minX, y: places.maxY),
+                       CGPoint(x: places.maxX, y: places.minY), CGPoint(x: places.minX, y: places.minY)]
+        func clearance(_ corner: CGPoint) -> Double { points.map { distanceBetween(corner, $0) }.min() ?? 0 }
+        let centre = corners.max { clearance($0) < clearance($1) } ?? corners[0]
+        /// A place on the compass, measured from its centre towards north and to the right of north.
+        func place(_ forward: CGFloat, _ right: CGFloat) -> CGPoint {
+            CGPoint(x: centre.x + forward * north.x + right * north.y, y: centre.y + forward * north.y - right * north.x)
+        }
+
+        context.setFillColor(NSColor.white.cgColor)
+        context.setStrokeColor(NSColor.black.cgColor)
+        context.setLineWidth(0.5)
+        context.addEllipse(in: CGRect(x: centre.x - radius, y: centre.y - radius, width: 2 * radius, height: 2 * radius))
+        context.drawPath(using: .fillStroke)
+        context.addPath(path(through: [place(3, 0), place(-9, 3.5), place(-6.5, 0), place(-9, -3.5)], isClosed: true))
+        context.setFillColor(NSColor.black.cgColor)
+        context.fillPath()
+        let letter = place(7, 0)
+        drawText("N", at: CGPoint(x: letter.x, y: letter.y - 2.5), font: font(7, bold: true), alignment: .centre, in: context)
+    }
+
     private static let groundColours: [(kind: CourseShapeKind, colour: NSColor)] = [
         (.woods, treeColour),
         (.fairway, NSColor(red: 0.87, green: 0.95, blue: 0.77, alpha: 1)),

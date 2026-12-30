@@ -17,9 +17,9 @@ struct ContentView: View {
                     toolRow.padding([.horizontal, .bottom], 8)
                     CourseMapView(editor: editor)
                 case .hole:
-                    PDFPreview(data: PDFRenderer.pdf(of: [.hole(editor.hole, editor.terrain)]))
+                    PDFPreview(data: PDFRenderer.pdf(of: [.hole(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass)]))
                 case .green:
-                    PDFPreview(data: PDFRenderer.pdf(of: [.green(editor.hole, editor.terrain)]))
+                    PDFPreview(data: PDFRenderer.pdf(of: [.green(editor.hole, editor.terrain, printsCompass: editor.course.printsCompass)]))
                 }
             }
         }
@@ -113,6 +113,9 @@ struct ContentView: View {
                 Text("Importing from OpenStreetMap…").foregroundStyle(.secondary)
             }
             Spacer()
+            Toggle("Compass", isOn: Binding(get: { editor.course.printsCompass }, set: editor.setPrintsCompass))
+                .help("Print a north arrow on the hole and green pages")
+                .padding(.trailing, 8)
             Text("Export").foregroundStyle(.secondary)
             ForEach(Book.allCases, id: \.self) { book in
                 Button(book.rawValue) { editor.export(book) }

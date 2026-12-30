@@ -205,6 +205,11 @@ final class CourseEditor: ObservableObject {
 
     /// Notes stay out of the undo history because the text field has its own undo.
     func setNotes(_ notes: String) { changeHole(recordingUndo: false) { $0.notes = notes } }
+    func setPrintsCompass(_ printsCompass: Bool) {
+        course.printsCompass = printsCompass
+        save()
+    }
+
     func setPar(_ par: Int) { changeHole { $0.par = par } }
 
     func setLabelOfSelectedShape(_ label: String) {

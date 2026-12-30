@@ -3,8 +3,8 @@ import AppKit
 /// One 4.25 x 7 inch page.
 enum BookPage {
     case cover(courseName: String, title: String)
-    case hole(GolfHole, Terrain?)
-    case green(GolfHole, Terrain?)
+    case hole(GolfHole, Terrain?, printsCompass: Bool)
+    case green(GolfHole, Terrain?, printsCompass: Bool)
     case credits(terrainCredit: String?)
 
     static let size = CGSize(width: 4.25 * 72, height: 7 * 72)
@@ -19,10 +19,10 @@ enum BookPage {
                                  alignment: .centre, maximumWidth: Self.size.width - 36, in: context)
             PageDrawing.drawText(title, at: CGPoint(x: middle.x, y: middle.y - 14),
                                  font: PageDrawing.font(12), alignment: .centre, in: context)
-        case let .hole(hole, terrain):
-            HolePage.draw(hole, terrain: terrain, in: context)
-        case let .green(hole, terrain):
-            GreenPage.draw(hole, terrain: terrain, in: context)
+        case let .hole(hole, terrain, printsCompass):
+            HolePage.draw(hole, terrain: terrain, printsCompass: printsCompass, in: context)
+        case let .green(hole, terrain, printsCompass):
+            GreenPage.draw(hole, terrain: terrain, printsCompass: printsCompass, in: context)
         case let .credits(terrainCredit):
             PageDrawing.drawText("Map data © OpenStreetMap contributors", at: CGPoint(x: middle.x, y: 60),
                                  font: PageDrawing.font(8), alignment: .centre, in: context)
@@ -43,9 +43,9 @@ enum Book: String, CaseIterable {
         switch self {
         case .tournament:
             [.cover(courseName: courseName, title: rawValue)]
-                + course.holes.flatMap { [.hole($0, terrain), .green($0, terrain)] } + [.credits(terrainCredit: terrain?.credit)]
+                + course.holes.flatMap { [.hole($0, terrain, printsCompass: course.printsCompass), .green($0, terrain, printsCompass: course.printsCompass)] } + [.credits(terrainCredit: terrain?.credit)]
         case .course:
-            course.holes.map { .hole($0, terrain) } + [.credits(terrainCredit: terrain?.credit)]
+            course.holes.map { .hole($0, terrain, printsCompass: course.printsCompass) } + [.credits(terrainCredit: terrain?.credit)]
         }
     }
 

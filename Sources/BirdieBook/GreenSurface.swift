@@ -69,6 +69,8 @@ struct GreenSurface {
         CGPoint(x: gridOrigin.x + Double(column) * Self.nodeSpacing, y: gridOrigin.y + Double(row) * Self.nodeSpacing)
     }
 
+    var north: CGPoint { orientation.rotated(CGPoint(x: 0, y: 1)) }
+
     func position(of point: GeographicPoint) -> CGPoint { orientation.rotated(projection.metres(from: point)) }
 
     private func geographicPoint(at position: CGPoint) -> GeographicPoint {

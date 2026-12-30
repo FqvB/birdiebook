@@ -91,6 +91,8 @@ Everything is saved as you work.
 
 ## Read the pages
 
+The compass on both kinds of page points north. Turn it off with the **Compass** checkbox next to the export buttons.
+
 **Hole page**
 
 - **Shots** gives the carry of each shot in your plan:

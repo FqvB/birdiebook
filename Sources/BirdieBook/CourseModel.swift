@@ -46,6 +46,12 @@ struct GolfCourse: Codable {
     var holes: [GolfHole]
     /// Where the map opens before anything has been drawn.
     var startingLocation: GeographicPoint?
+    /// Nil, as in older course files, means yes.
+    private var printsCompassSetting: Bool?
+    var printsCompass: Bool {
+        get { printsCompassSetting ?? true }
+        set { printsCompassSetting = newValue }
+    }
 
     init(holeCount: Int, startingLocation: GeographicPoint? = nil) {
         holes = (1...holeCount).map { GolfHole(number: $0) }

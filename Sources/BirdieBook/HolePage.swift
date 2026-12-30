@@ -5,11 +5,11 @@ enum HolePage {
     private static let contentWidth = BookPage.size.width - 2 * margin
     private static let drawingArea = CGRect(x: margin, y: 152, width: 158, height: 296)
 
-    static func draw(_ hole: GolfHole, terrain: Terrain?, in context: CGContext) {
+    static func draw(_ hole: GolfHole, terrain: Terrain?, printsCompass: Bool, in context: CGContext) {
         let measurements = HoleMeasurements(hole: hole, terrain: terrain)
         drawHeader(hole, length: measurements?.length, in: context)
         if let measurements {
-            drawHole(hole, measurements, in: context)
+            drawHole(hole, measurements, printsCompass: printsCompass, in: context)
             drawTables(measurements, in: context)
         }
         drawNotes(hole.notes, in: context)
@@ -35,7 +35,7 @@ enum HolePage {
 
     // MARK: Hole drawing
 
-    private static func drawHole(_ hole: GolfHole, _ measurements: HoleMeasurements, in context: CGContext) {
+    private static func drawHole(_ hole: GolfHole, _ measurements: HoleMeasurements, printsCompass: Bool, in context: CGContext) {
         let projection = measurements.projection
         let start = measurements.myTee ?? measurements.centreline?.points.first ?? .zero
         let end = measurements.green?.centroid ?? measurements.centreline?.points.last ?? start
@@ -99,6 +99,20 @@ enum HolePage {
                                         y: min(max(position.y, drawingArea.minY + 5), drawingArea.maxY - 5))
             PageDrawing.drawText(hazard.name, at: CGPoint(x: labelPosition.x, y: labelPosition.y - 2.5),
                                  font: PageDrawing.font(7, bold: true), alignment: .centre, in: context)
+        }
+        if printsCompass {
+            // Points along the lines count too, because the middle of a long straight can pass close to a corner.
+            let playingLine = [start] + (measurements.centreline?.points ?? []) + measurements.shots.map(\.end) + [end]
+            var pointsAlongLine: [CGPoint] = []
+            for (first, second) in zip(playingLine, playingLine.dropFirst()) {
+                for step in 0...20 {
+                    let fraction = Double(step) / 20
+                    pointsAlongLine.append(CGPoint(x: first.x + fraction * (second.x - first.x), y: first.y + fraction * (second.y - first.y)))
+                }
+            }
+            let labelledPoints = measurements.hazards.map(\.polygon.centroid) + measurements.targets.map(\.position)
+            PageDrawing.drawCompass(north: orientation.rotated(CGPoint(x: 0, y: 1)), in: drawingArea,
+                                    awayFrom: (pointsAlongLine + labelledPoints).map(pagePosition), context: context)
         }
         context.restoreGState()
     }
