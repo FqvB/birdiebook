@@ -42,6 +42,8 @@ enum VisiblePage: String, CaseIterable {
 enum DraggablePoint: Hashable {
     case myTee
     case shapePoint(shapeID: UUID, pointIndex: Int)
+    /// A point of the shape that is still being drawn.
+    case drawnPoint(pointIndex: Int)
 }
 
 @MainActor
@@ -323,6 +325,11 @@ final class CourseEditor: ObservableObject {
     }
 
     func drag(_ draggedPoint: DraggablePoint, to location: GeographicPoint) {
+        if case let .drawnPoint(pointIndex) = draggedPoint {
+            // The point can disappear during the drag, when Return or Escape is pressed.
+            if pointsBeingDrawn.indices.contains(pointIndex) { pointsBeingDrawn[pointIndex] = location }
+            return
+        }
         if !isDragging { recordUndo() }
         isDragging = true
         switch draggedPoint {
@@ -330,6 +337,7 @@ final class CourseEditor: ObservableObject {
             course.holes[selectedHoleNumber - 1].myTee = location
         case let .shapePoint(shapeID, pointIndex):
             changePoints(ofShape: shapeID) { $0[pointIndex] = location }
+        case .drawnPoint: break
         }
     }
 

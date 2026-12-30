@@ -30,6 +30,7 @@ struct ContentView: View {
         } message: {
             Text(editor.message ?? "")
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in editor.finishDrawing() }
         .onAppear {
             isCreatingCourse = editor.folder == nil
             keyboardMonitor = keyboardMonitor ?? NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -94,7 +95,7 @@ struct ContentView: View {
             : "Drag a point to move it. Zoom in and click a faint dot to add one. Right-click a point to delete it."
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
-        case .shotPlan: "Click where each shot lands, starting with the tee shot. Press Return to finish."
+        case .shotPlan: "Click where each shot lands, starting with the tee shot. Drag a point to move it. Press Return to finish."
         case .tree: "Click each tree. Press Return when you are done."
         default: "Click each point, then press Return to finish. Escape cancels."
         }

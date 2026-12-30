@@ -30,36 +30,41 @@ struct CourseMapView: View {
     @State private var cameraPosition = MapCameraPosition.automatic
     /// Changes whenever the camera moves, so that the drag handles are placed again.
     @State private var visibleRegion: MKCoordinateRegion?
+    @State private var mapProxy: MapProxy?
     @State private var currentDrag: (point: DraggablePoint, cursor: CGPoint)?
 
     private static let mapSpace = NamedCoordinateSpace.named("courseMap")
 
     var body: some View {
         MapReader { mapProxy in
-            ZStack {
-                // Without a limit of its own, the map stops zooming in at about 290 m from the ground.
-                Map(position: $cameraPosition, bounds: MapCameraBounds(minimumDistance: 60)) {
-                    ForEach(editor.hole.shapes) { shape in mapContent(for: shape) }
-                    shotDistances
-                    drawingInProgress
-                }
-                .mapStyle(.imagery)
-                .onMapCameraChange(frequency: .continuous) { change in
-                    visibleRegion = change.region
-                    editor.mapCentre = GeographicPoint(change.region.center)
-                }
-                .onTapGesture(coordinateSpace: Self.mapSpace) { location in
-                    if let coordinate = mapProxy.convert(location, from: Self.mapSpace) {
-                        editor.handleMapClick(at: GeographicPoint(coordinate))
-                    }
-                }
-                if visibleRegion != nil { dragHandles(mapProxy) }
+            // Without a limit of its own, the map stops zooming in at about 290 m from the ground.
+            Map(position: $cameraPosition, bounds: MapCameraBounds(minimumDistance: 60)) {
+                ForEach(editor.hole.shapes) { shape in mapContent(for: shape) }
+                shotDistances
+                drawingInProgress
             }
-            .coordinateSpace(Self.mapSpace)
-            .clipped()
+            .mapStyle(.imagery)
+            .onMapCameraChange(frequency: .continuous) { change in
+                self.mapProxy = mapProxy
+                visibleRegion = change.region
+                editor.mapCentre = GeographicPoint(change.region.center)
+            }
+            .onTapGesture(coordinateSpace: Self.mapSpace) { location in
+                if let coordinate = mapProxy.convert(location, from: Self.mapSpace) {
+                    editor.handleMapClick(at: GeographicPoint(coordinate))
+                }
+            }
         }
-        // Outside MapReader, because a label inside it can stay on screen after the drag.
-        .overlay { distanceMeter }
+        // Outside MapReader, because what is inside it can miss its last update: a handle or label that should be gone
+        // would stay on screen and still take the mouse.
+        .overlay {
+            ZStack {
+                if visibleRegion != nil, let mapProxy { dragHandles(mapProxy) }
+                distanceMeter
+            }
+        }
+        .coordinateSpace(Self.mapSpace)
+        .clipped()
         .onAppear(perform: zoomToSelectedHole)
         .onChange(of: editor.selectedHoleNumber) { zoomToSelectedHole() }
         .onChange(of: editor.folder) { zoomToSelectedHole() }
@@ -139,9 +144,9 @@ struct CourseMapView: View {
     /// Handles sit above the map instead of inside it, so dragging one does not pan the map.
     @ViewBuilder
     private func dragHandles(_ mapProxy: MapProxy) -> some View {
-        ForEach(Array(editor.pointsBeingDrawn.enumerated()), id: \.offset) { _, point in
-            if let position = mapProxy.convert(point.coordinate, to: Self.mapSpace) {
-                Circle().fill(.white).frame(width: 7, height: 7).position(position).allowsHitTesting(false)
+        ForEach(Array(editor.pointsBeingDrawn.enumerated()), id: \.offset) { pointIndex, point in
+            handle(for: .drawnPoint(pointIndex: pointIndex), at: point, mapProxy) {
+                Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
             }
         }
         if let shape = editor.selectedShape { addPointDots(for: shape, mapProxy) }
@@ -161,7 +166,7 @@ struct CourseMapView: View {
                 Image(systemName: "figure.golf").font(.caption).padding(4).background(.yellow, in: Circle())
                     .foregroundStyle(.black).help("My tee")
             }
-            .allowsHitTesting(editor.activeTool == .select)
+            .allowsHitTesting(editor.activeTool == .select || editor.activeTool == .shotPlan)
         }
     }
 
@@ -192,15 +197,18 @@ struct CourseMapView: View {
 
     /// The shot that lands on a point and the one that leaves it, or the distance left to the green after the last shot.
     private func distances(at point: DraggablePoint) -> [String]? {
-        guard let shotPlan = editor.hole.firstShape(ofKind: .shotPlan), let measurements = shotPlanMeasurements,
-              measurements.shots.count == shotPlan.points.count else { return nil }
+        guard let measurements = shotPlanMeasurements else { return nil }
         let landedShotCount: Int
         switch point {
         case .myTee: landedShotCount = 0
         case let .shapePoint(shapeID, pointIndex):
-            guard shapeID == shotPlan.id else { return nil }
+            guard shapeID == editor.hole.firstShape(ofKind: .shotPlan)?.id else { return nil }
+            landedShotCount = pointIndex + 1
+        case let .drawnPoint(pointIndex):
+            guard editor.activeTool == .shotPlan else { return nil }
             landedShotCount = pointIndex + 1
         }
+        guard landedShotCount <= measurements.shots.count else { return nil }
         func text(_ shotIndex: Int) -> String {
             let carry = measurements.shots[shotIndex].carry
             return String(format: "Shot %d: %.0f m", shotIndex + 1, carry.flat) + (carry.real.map { String(format: ", real %.0f", $0) } ?? "")
@@ -238,6 +246,7 @@ struct CourseMapView: View {
                         @ViewBuilder content: () -> some View) -> some View {
         if let position = mapProxy.convert(point.coordinate, to: Self.mapSpace) {
             content()
+                .padding(4) // Makes small dots easier to grab.
                 .contentShape(Circle())
                 .gesture(
                     DragGesture(minimumDistance: 2, coordinateSpace: Self.mapSpace)

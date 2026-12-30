@@ -24,7 +24,14 @@ struct CourseFolder: Hashable {
         return (contents ?? [])
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .map(CourseFolder.init)
+            .filter(\.holdsCourse)
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Other folders, such as downloaded elevation files, can lie among the courses.
+    private var holdsCourse: Bool {
+        let files = try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)
+        return (files ?? []).contains { $0.lastPathComponent == "course.json" || $0.pathExtension == "geojson" }
     }
 
     static func create(named name: String, _ course: GolfCourse) throws -> CourseFolder {
