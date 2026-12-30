@@ -79,7 +79,7 @@ struct ContentView: View {
                 .frame(height: 90)
                 .id(editor.selectedHoleNumber)
             if let shape = editor.selectedShape {
-                Text("Selected: \(shape.kind == .shotPlan ? "shot plan" : shape.kind.rawValue)").font(.headline)
+                Text("Selected: \(shape.kind == .shotPlan ? "shot plan" : (shape.kind == .tee ? "tee box" : shape.kind.rawValue))").font(.headline)
                 if shape.kind == .measurement { Text(String(format: "%.1f m", shape.length)) }
                 if shape.kind == .green, let size = GreenSize(of: editor.hole) { Text("Length × width \(size.text)") }
                 if shape.kind == .target {
@@ -94,7 +94,7 @@ struct ContentView: View {
     private var instructions: String {
         switch editor.activeTool {
         case .select: editor.selectedShape == nil
-            ? (editor.isEditingCourse ? "Click a shape to select it. Press B to add a bunker."
+            ? (editor.isEditingCourse ? "Click a shape to select it. Press B to add a bunker or T to add trees."
                 : "Press S to plan shots or M to measure. To change greens, bunkers and the rest of the course, turn on Edit course.")
             : "Drag a point to move it. Drag a side to add a point. Shift-click a point to delete it."
         case .myTee: "Click where you tee off."
@@ -102,6 +102,7 @@ struct ContentView: View {
         case .shotPlan: "Click where the next shot lands. Drag a point to move it. Add an option for another way to play the hole."
         case .measurement: "Click two points to measure between them, as often as you like. Press Return when you are done."
         case .bunker, .green, .water: edgeInstructions
+        case .teeBox: "Click around a tee box, then press Return. Add as many as you like, and press Return again when you are done."
         case .tree: "Set the size, then click each tree. Press Return when you are done."
         default: "Click each point, then press Return to finish. Escape cancels."
         }

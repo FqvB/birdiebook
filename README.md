@@ -86,6 +86,7 @@ of the course instead of your shots:
 |---|---|
 | Centreline | Click from the tee to the middle of the green, with a point at each bend |
 | Green, Bunker, Water | Click once inside it, and the edge is found by colour |
+| Tee box | Click around the edge and press Return, for as many tee boxes as you like. Press Return again when you are done |
 | Fairway, Woods | Click around the edge |
 | Tree | Set the size, then click each tree. The tool stays on until you press Return |
 

@@ -5,16 +5,17 @@ import SwiftUI
 enum EditorTool: String, CaseIterable, Identifiable {
     case select = "Select"
     case myTee = "My tee"
+    case teeBox = "Tee box"
     case centreline = "Centreline"
     case fairway = "Fairway"
     case green = "Green"
-    case bunker = "Bunker (B)"
+    case bunker = "Bunker"
     case water = "Water"
-    case tree = "Tree (T)"
+    case tree = "Tree"
     case woods = "Woods"
     case target = "Target"
-    case shotPlan = "Shots (S)"
-    case measurement = "Measure (M)"
+    case shotPlan = "Shots"
+    case measurement = "Measure"
 
     var id: Self { self }
 
@@ -22,6 +23,7 @@ enum EditorTool: String, CaseIterable, Identifiable {
     var drawnShapeKind: CourseShapeKind? {
         switch self {
         case .select, .myTee, .target, .tree, .measurement, .shotPlan: nil
+        case .teeBox: .tee
         case .centreline: .centreline
         case .fairway: .fairway
         case .green: .green
@@ -462,7 +464,6 @@ final class CourseEditor: ObservableObject {
             addShot(landingAt: point)
         case .measurement: // Stays active too. The new line is selected, so that its ends can be dragged.
             addDrawnPoint(point)
-            selectedShapeID = nil
             guard pointsBeingDrawn.count == 2 else { return }
             let measurement = CourseShape(kind: .measurement, points: pointsBeingDrawn)
             clearDrawing()
@@ -478,6 +479,7 @@ final class CourseEditor: ObservableObject {
 
     private func addDrawnPoint(_ point: GeographicPoint) {
         recordDrawingUndo()
+        selectedShapeID = nil
         pointsBeingDrawn.append(point)
     }
 
@@ -549,7 +551,8 @@ final class CourseEditor: ObservableObject {
             if kind == .centreline, hole.myTee == nil { hole.myTee = newShape.points.first }
         }
         selectedShapeID = newShape.id
-        activeTool = .select
+        // A hole usually has several tee boxes, so that tool stays active for the next one.
+        if activeTool != .teeBox { activeTool = .select }
     }
 
     func cancelDrawing() {
@@ -695,7 +698,7 @@ final class CourseEditor: ObservableObject {
                 return true
             }
             guard activeTool.drawnShapeKind != nil else { return false }
-            finishDrawing()
+            if activeTool == .teeBox, pointsBeingDrawn.isEmpty { selectTool(.select) } else { finishDrawing() }
         case "\u{1B}":
             cancelDrawing()
         case "\u{7F}":
