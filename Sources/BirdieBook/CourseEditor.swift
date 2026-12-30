@@ -49,7 +49,10 @@ final class CourseEditor: ObservableObject {
     @Published private(set) var pointsBeingDrawn: [GeographicPoint] = []
     @Published private(set) var visiblePage = VisiblePage.map
     @Published var selectedShapeID: UUID?
-    @Published var errorMessage: String?
+    @Published private(set) var isImporting = false
+    @Published var message: String?
+    /// The middle of the visible map, used when importing by hand.
+    var mapCentre: GeographicPoint?
 
     /// Earlier versions of the course with the hole that was being edited, newest last.
     private var undoHistory: [(holeNumber: Int, holes: [GolfHole])] = []
@@ -81,27 +84,67 @@ final class CourseEditor: ObservableObject {
             isSavingAllowed = true
             UserDefaults.standard.set(newFolder.name, forKey: Self.lastCourseKey)
         } catch {
-            errorMessage = "\(newFolder.name) could not be loaded, so nothing will be saved.\n\n\(error.localizedDescription)"
+            message = "\(newFolder.name) could not be loaded, so nothing will be saved.\n\n\(error.localizedDescription)"
         }
         do {
             terrain = try Terrain.load(from: newFolder)
         } catch {
-            errorMessage = "The terrain of \(newFolder.name) could not be loaded.\n\n\(error.localizedDescription)"
+            message = "The terrain of \(newFolder.name) could not be loaded.\n\n\(error.localizedDescription)"
         }
     }
 
-    /// Looks the course up by name so that the map opens on it.
+    /// Looks the course up by name, opens the map on it and imports what OpenStreetMap has.
     func createCourse(named name: String, holeCount: Int) async {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = name
         request.resultTypes = .pointOfInterest // Leaves out streets and towns with a similar name.
-        let foundCoordinate = try? await MKLocalSearch(request: request).start().mapItems.first?.placemark.coordinate
+        let foundPlace = try? await MKLocalSearch(request: request).start().mapItems.first
+        let foundCoordinate = foundPlace?.placemark.coordinate
         do {
             open(try CourseFolder.create(
                 named: name, GolfCourse(holeCount: holeCount, startingLocation: foundCoordinate.map(GeographicPoint.init))))
-            if foundCoordinate == nil { errorMessage = "\(name) was not found on the map. Move the map to it yourself." }
+            if let foundCoordinate {
+                await importFromOpenStreetMap(near: GeographicPoint(foundCoordinate))
+                let placeName = [foundPlace?.name, foundPlace?.placemark.country].compactMap { $0 }.joined(separator: ", ")
+                message = "Found \(placeName).\n\n\(message ?? "")"
+            } else {
+                message = "\(name) was not found on the map. Move the map to it, then choose Import from OpenStreetMap in the course menu."
+            }
         } catch {
-            errorMessage = error.localizedDescription
+            message = error.localizedDescription
+        }
+    }
+
+    /// Only an empty course can be imported into, so that nothing drawn is ever replaced.
+    var canImport: Bool { folder != nil && isSavingAllowed && !isImporting && course.holes.allSatisfy(\.shapes.isEmpty) }
+
+    func importFromOpenStreetMap(near location: GeographicPoint) async {
+        guard canImport, let importFolder = folder else { return }
+        isImporting = true
+        defer { isImporting = false }
+        do {
+            let importedHoles = try await OpenStreetMapImport.holes(
+                ofCourseNamed: importFolder.name, near: location, holeCount: course.holes.count)
+            guard folder == importFolder, course.holes.allSatisfy(\.shapes.isEmpty) else { return }
+            let foundHoles = importedHoles.filter { !$0.shapes.isEmpty }
+            guard !foundHoles.isEmpty else {
+                message = "OpenStreetMap has no numbered holes here. If this is the wrong place, move the map and choose "
+                    + "Import from OpenStreetMap in the course menu. Otherwise, draw the holes yourself."
+                return
+            }
+            recordUndo()
+            for hole in importedHoles {
+                let notes = course.holes[hole.number - 1].notes
+                course.holes[hole.number - 1] = hole
+                course.holes[hole.number - 1].notes = notes
+            }
+            save()
+            let shapes = importedHoles.flatMap(\.shapes)
+            let greenCount = shapes.filter { $0.kind == .green }.count, bunkerCount = shapes.filter { $0.kind == .bunker }.count
+            message = "Imported \(foundHoles.count) of \(course.holes.count) holes, with \(greenCount) greens and \(bunkerCount) bunkers. "
+                + "Check them against the satellite image before you rely on them."
+        } catch {
+            message = "The import from OpenStreetMap failed.\n\n\(error.localizedDescription)"
         }
     }
 
@@ -124,7 +167,7 @@ final class CourseEditor: ObservableObject {
         do {
             try folder.save(course)
         } catch {
-            errorMessage = "course.json could not be saved.\n\n\(error.localizedDescription)"
+            message = "course.json could not be saved.\n\n\(error.localizedDescription)"
         }
     }
 
@@ -168,7 +211,7 @@ final class CourseEditor: ObservableObject {
         do {
             NSWorkspace.shared.activateFileViewerSelecting(try book.export(course, folder: folder, terrain: terrain))
         } catch {
-            errorMessage = "\(book.rawValue) could not be exported.\n\n\(error.localizedDescription)"
+            message = "\(book.rawValue) could not be exported.\n\n\(error.localizedDescription)"
         }
     }
 
@@ -233,13 +276,30 @@ final class CourseEditor: ObservableObject {
         case .myTee:
             course.holes[selectedHoleNumber - 1].myTee = location
         case let .shapePoint(shapeID, pointIndex):
-            for holeIndex in course.holes.indices {
-                for shapeIndex in course.holes[holeIndex].shapes.indices
-                where course.holes[holeIndex].shapes[shapeIndex].id == shapeID {
-                    course.holes[holeIndex].shapes[shapeIndex].points[pointIndex] = location
-                }
+            changePoints(ofShape: shapeID) { $0[pointIndex] = location }
+        }
+    }
+
+    /// Changes the shape on every hole that has it, because water can belong to several.
+    private func changePoints(ofShape shapeID: UUID, _ change: (inout [GeographicPoint]) -> Void) {
+        for holeIndex in course.holes.indices {
+            for shapeIndex in course.holes[holeIndex].shapes.indices
+            where course.holes[holeIndex].shapes[shapeIndex].id == shapeID {
+                change(&course.holes[holeIndex].shapes[shapeIndex].points)
             }
         }
+    }
+
+    func insertPoint(_ point: GeographicPoint, at pointIndex: Int, inShape shapeID: UUID) {
+        recordUndo()
+        changePoints(ofShape: shapeID) { $0.insert(point, at: pointIndex) }
+        save()
+    }
+
+    func deletePoint(at pointIndex: Int, inShape shapeID: UUID) {
+        recordUndo()
+        changePoints(ofShape: shapeID) { $0.remove(at: pointIndex) }
+        save()
     }
 
     func endDrag() {

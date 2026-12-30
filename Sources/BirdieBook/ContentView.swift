@@ -25,10 +25,10 @@ struct ContentView: View {
         }
         .navigationTitle([editor.folder?.name, "Hole \(editor.selectedHoleNumber)"].compactMap { $0 }.joined(separator: " – "))
         .sheet(isPresented: $isCreatingCourse) { NewCourseSheet(editor: editor) }
-        .alert("BirdieBook", isPresented: Binding(get: { editor.errorMessage != nil },
-                                                  set: { if !$0 { editor.errorMessage = nil } })) {
+        .alert("BirdieBook", isPresented: Binding(get: { editor.message != nil },
+                                                  set: { if !$0 { editor.message = nil } })) {
         } message: {
-            Text(editor.errorMessage ?? "")
+            Text(editor.message ?? "")
         }
         .onAppear {
             isCreatingCourse = editor.folder == nil
@@ -46,6 +46,10 @@ struct ContentView: View {
                 }
                 Divider()
                 Button("New course…") { isCreatingCourse = true }
+                Button("Import from OpenStreetMap") {
+                    if let mapCentre = editor.mapCentre { Task { await editor.importFromOpenStreetMap(near: mapCentre) } }
+                }
+                .disabled(!editor.canImport || editor.visiblePage != .map)
             }
             .padding(12)
             List(selection: Binding(get: { editor.selectedHoleNumber }, set: { if let number = $0 { editor.selectHole(number) } })) {
@@ -83,7 +87,9 @@ struct ContentView: View {
 
     private var instructions: String {
         switch editor.activeTool {
-        case .select: "Click a shape to select it, then drag its points. Press B to add a bunker."
+        case .select: editor.selectedShape == nil
+            ? "Click a shape to select it. Press B to add a bunker."
+            : "Drag a point to move it. Zoom in and click a faint dot to add one. Right-click a point to delete it."
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
         default: "Click each point, then press Return to finish. Escape cancels."
@@ -98,6 +104,10 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            if editor.isImporting {
+                ProgressView().controlSize(.small)
+                Text("Importing from OpenStreetMap…").foregroundStyle(.secondary)
+            }
             Spacer()
             Text("Export").foregroundStyle(.secondary)
             ForEach(Book.allCases, id: \.self) { book in
@@ -134,6 +144,7 @@ struct NewCourseSheet: View {
                 Text("18").tag(18)
             }
             HStack {
+                if isSearching { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create") {

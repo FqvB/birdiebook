@@ -39,7 +39,10 @@ struct CourseMapView: View {
                     drawingInProgress
                 }
                 .mapStyle(.imagery)
-                .onMapCameraChange(frequency: .continuous) { visibleRegion = $0.region }
+                .onMapCameraChange(frequency: .continuous) { change in
+                    visibleRegion = change.region
+                    editor.mapCentre = GeographicPoint(change.region.center)
+                }
                 .onTapGesture(coordinateSpace: Self.mapSpace) { location in
                     if let coordinate = mapProxy.convert(location, from: Self.mapSpace) {
                         editor.handleMapClick(at: GeographicPoint(coordinate))
@@ -53,6 +56,7 @@ struct CourseMapView: View {
         .onAppear(perform: zoomToSelectedHole)
         .onChange(of: editor.selectedHoleNumber) { zoomToSelectedHole() }
         .onChange(of: editor.folder) { zoomToSelectedHole() }
+        .onChange(of: editor.isImporting) { if !editor.isImporting { zoomToSelectedHole() } }
     }
 
     @MapContentBuilder
@@ -97,9 +101,14 @@ struct CourseMapView: View {
             }
         }
         if let shape = editor.selectedShape {
+            addPointDots(for: shape, mapProxy)
             ForEach(shape.points.indices, id: \.self) { pointIndex in
                 handle(for: .shapePoint(shapeID: shape.id, pointIndex: pointIndex), at: shape.points[pointIndex], mapProxy) {
                     Circle().fill(.white).stroke(.black, lineWidth: 1).frame(width: 10, height: 10)
+                        .contextMenu {
+                            Button("Delete point") { editor.deletePoint(at: pointIndex, inShape: shape.id) }
+                                .disabled(shape.points.count <= shape.kind.minimumPointCount)
+                        }
                 }
             }
         }
@@ -109,6 +118,24 @@ struct CourseMapView: View {
                     .foregroundStyle(.black).help("My tee")
             }
             .allowsHitTesting(editor.activeTool == .select)
+        }
+    }
+
+    /// Dots halfway between points. Clicking one adds a point there. They are hidden where points are close together.
+    private func addPointDots(for shape: CourseShape, _ mapProxy: MapProxy) -> some View {
+        let segmentCount = shape.kind == .target ? 0 : (shape.kind.isPolygon ? shape.points.count : shape.points.count - 1)
+        return ForEach(0..<segmentCount, id: \.self) { index in
+            let start = shape.points[index], end = shape.points[(index + 1) % shape.points.count]
+            let middle = GeographicPoint(latitude: (start.latitude + end.latitude) / 2, longitude: (start.longitude + end.longitude) / 2)
+            if let startPosition = mapProxy.convert(start.coordinate, to: Self.mapSpace),
+               let endPosition = mapProxy.convert(end.coordinate, to: Self.mapSpace),
+               distanceBetween(startPosition, endPosition) > 20 {
+                Circle().fill(.white.opacity(0.45)).stroke(.black.opacity(0.6), lineWidth: 1).frame(width: 8, height: 8)
+                    .contentShape(Circle())
+                    .onTapGesture { editor.insertPoint(middle, at: index + 1, inShape: shape.id) }
+                    .help("Add a point")
+                    .position(x: (startPosition.x + endPosition.x) / 2, y: (startPosition.y + endPosition.y) / 2)
+            }
         }
     }
 
