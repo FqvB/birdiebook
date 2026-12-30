@@ -16,7 +16,7 @@ struct ContentView: View {
                 case .map:
                     toolRow.padding([.horizontal, .bottom], 8)
                     CourseMapView(editor: editor)
-                        .overlay(alignment: .top) { if editor.activeTool.canFindEdge { edgeBar.padding(8) } }
+                        .overlay(alignment: .top) { toolOptions.padding(8) }
                 case .hole:
                     PagePreview(page: .hole(editor.course.printedVersion(of: editor.hole), editor.terrain, printsCompass: editor.course.printsCompass), editor: editor)
                 case .green:
@@ -94,14 +94,15 @@ struct ContentView: View {
     private var instructions: String {
         switch editor.activeTool {
         case .select: editor.selectedShape == nil
-            ? "Click a shape to select it. Press B to add a bunker."
+            ? (editor.isEditingCourse ? "Click a shape to select it. Press B to add a bunker."
+                : "Press S to plan shots or M to measure. To change greens, bunkers and the rest of the course, turn on Edit course.")
             : "Drag a point to move it. Drag a side to add a point. Shift-click a point to delete it."
         case .myTee: "Click where you tee off."
         case .target: "Click the target."
-        case .shotPlan: "Click where each shot lands, starting with the tee shot. Drag a point to move it. Press Return to finish."
+        case .shotPlan: "Click where the next shot lands. Drag a point to move it. Add an option for another way to play the hole."
         case .measurement: "Click two points to measure between them, as often as you like. Press Return when you are done."
         case .bunker, .green, .water: edgeInstructions
-        case .tree: "Click each tree. Press Return when you are done."
+        case .tree: "Set the size, then click each tree. Press Return when you are done."
         default: "Click each point, then press Return to finish. Escape cancels."
         }
     }
@@ -129,6 +130,11 @@ struct ContentView: View {
                 .labelStyle(.iconOnly).help("Undo (⌘Z)").disabled(!editor.canUndo)
             Button("Redo", systemImage: "arrow.uturn.forward", action: editor.redo)
                 .labelStyle(.iconOnly).help("Redo (⇧⌘Z)").disabled(!editor.canRedo)
+            if editor.visiblePage == .map {
+                Toggle(editor.isEditingCourse ? "Editing course" : "Edit course", systemImage: "pencil", isOn: Binding(get: { editor.isEditingCourse }, set: editor.setEditingCourse))
+                    .toggleStyle(.button).labelStyle(.titleAndIcon).tint(.orange)
+                    .help("Change greens, bunkers, water, trees and the rest of the course")
+            }
             if editor.isImporting {
                 ProgressView().controlSize(.small)
                 Text("Importing from OpenStreetMap…").foregroundStyle(.secondary)
@@ -147,32 +153,80 @@ struct ContentView: View {
     }
 
     /// Floats above the map, so that the map does not move when it appears.
-    private var edgeBar: some View {
-        HStack {
-            Toggle("Find edge by colour", isOn: $editor.findsEdges)
-            if editor.isFindingEdge { ProgressView().controlSize(.small) }
-            if editor.colourOutline != nil {
-                Text("Tolerance").padding(.leading, 8)
-                Slider(value: Binding(get: { editor.edgeTolerance }, set: editor.setEdgeTolerance),
-                       in: Double(ColourOutline.choosableLevels.lowerBound)...Double(ColourOutline.choosableLevels.upperBound)) {
-                } minimumValueLabel: { Image(systemName: "minus") } maximumValueLabel: { Image(systemName: "plus") }
-                    .frame(width: 260)
-                Button("Done", action: editor.finishDrawing).disabled(editor.pointsBeingDrawn.isEmpty)
-            }
+    @ViewBuilder
+    private var toolOptions: some View {
+        if editor.activeTool.canFindEdge {
+            floatingBar { edgeOptions }
+        } else if editor.activeTool == .shotPlan {
+            floatingBar { shotOptions }
+        } else if editor.activeTool == .tree || editor.selectedShape?.kind == .tree {
+            floatingBar { treeOptions }
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onTapGesture {} // Clicks beside the controls do not reach the map.
+    }
+
+    private func floatingBar(@ViewBuilder content: () -> some View) -> some View {
+        HStack(content: content)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .onTapGesture {} // Clicks beside the controls do not reach the map.
+    }
+
+    @ViewBuilder
+    private var shotOptions: some View {
+        ForEach(editor.playOptions, id: \.index) { option in
+            let isActive = option.index == editor.activePlayOption
+            Button { editor.selectPlayOption(option.index) } label: {
+                HStack(spacing: 5) {
+                    Circle().fill(Color(option.brightColour)).frame(width: 10, height: 10)
+                    Text(option.letter).bold(isActive)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(isActive ? AnyShapeStyle(.selection) : AnyShapeStyle(.quaternary), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        Button("Add option", systemImage: "plus") { if let next = editor.nextPlayOption { editor.selectPlayOption(next) } }
+            .disabled(editor.nextPlayOption == nil)
+            .help("Plan another way to play this hole")
+        if let plan = editor.selectedShape, plan.kind == .shotPlan {
+            TextField("Name", text: Binding(get: { plan.label }, set: editor.setLabelOfSelectedShape), prompt: Text("Name, such as On in 2"))
+                .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 170).id(plan.id)
+        }
+        Button("Done") { editor.selectTool(.select) }
+    }
+
+    @ViewBuilder
+    private var treeOptions: some View {
+        let diameter = editor.selectedShape.map { 2 * $0.treeCrownRadius } ?? editor.treeDiameter
+        Text("Tree size")
+        Slider(value: Binding(get: { diameter }, set: editor.setTreeDiameter), in: CourseEditor.treeDiameters) { editor.resizeTree(isStarting: $0) }
+            .frame(width: 220)
+        Text(String(format: "%.0f m", diameter)).monospacedDigit().frame(width: 40, alignment: .trailing)
+    }
+
+    @ViewBuilder
+    private var edgeOptions: some View {
+        Toggle("Find edge by colour", isOn: $editor.findsEdges)
+        if editor.isFindingEdge { ProgressView().controlSize(.small) }
+        if editor.colourOutline != nil {
+            Text("Tolerance").padding(.leading, 8)
+            Slider(value: Binding(get: { editor.edgeTolerance }, set: editor.setEdgeTolerance),
+                   in: Double(ColourOutline.choosableLevels.lowerBound)...Double(ColourOutline.choosableLevels.upperBound)) {
+            } minimumValueLabel: { Image(systemName: "minus") } maximumValueLabel: { Image(systemName: "plus") }
+                .frame(width: 260)
+            Button("Done", action: editor.finishDrawing).disabled(editor.pointsBeingDrawn.isEmpty)
+        }
     }
 
     private var toolRow: some View {
         HStack {
             Picker("Tool", selection: Binding(get: { editor.activeTool }, set: editor.selectTool)) {
-                ForEach(EditorTool.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(editor.availableTools) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .fixedSize(horizontal: !editor.isEditingCourse, vertical: false)
             Spacer(minLength: 0)
         }
     }

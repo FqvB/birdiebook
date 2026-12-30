@@ -106,10 +106,10 @@ enum PageDrawing {
             }
         }
         // Trees come last because their crowns hang over everything else.
-        let crownRadius = CourseShape.treeCrownRadius * pointsPerMetre
         context.setFillColor(treeColour.cgColor)
         for shape in hole.shapes where shape.kind == .tree {
             let middle = pagePosition(shape.points[0])
+            let crownRadius = shape.treeCrownRadius * pointsPerMetre
             context.addEllipse(in: CGRect(x: middle.x - crownRadius, y: middle.y - crownRadius, width: 2 * crownRadius, height: 2 * crownRadius))
             context.drawPath(using: .fillStroke)
         }

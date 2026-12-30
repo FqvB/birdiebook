@@ -107,13 +107,24 @@ enum HolePage {
             context.setFillColor(measurementColour.cgColor)
             for end in ends { context.fillEllipse(in: CGRect(x: end.x - 1.5, y: end.y - 1.5, width: 3, height: 3)) }
         }
-        for shot in measurements.shots {
+        let hasOptions = measurements.plans.count > 1
+        for plan in measurements.plans {
+            let colour = !hasOptions ? ink : (satelliteImage == nil ? plan.option.darkColour : plan.option.brightColour)
+            context.setLineDash(phase: 0, lengths: hasOptions ? plan.option.dashes : [])
+            for shot in plan.shots {
+                PageDrawing.drawLine(from: pagePosition(shot.start), to: pagePosition(shot.end), width: hasOptions ? 1.4 : 1, colour: colour, in: context)
+            }
+            context.setLineDash(phase: 0, lengths: [])
+            context.setFillColor(colour.cgColor)
+            for end in plan.shots.map({ pagePosition($0.end) }) {
+                context.fillEllipse(in: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4))
+            }
+        }
+        for (shot, letters, options) in measurements.labelledShots {
             let start = pagePosition(shot.start), end = pagePosition(shot.end)
-            PageDrawing.drawLine(from: start, to: end, width: 1, colour: ink, in: context)
-            context.setFillColor(ink.cgColor)
-            context.fillEllipse(in: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4))
             let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-            PageDrawing.drawLabel(metresText(shot.carry.flat), centredAt: middle, fontSize: 7.5, in: context)
+            PageDrawing.drawLabel([letters, metresText(shot.carry.distance)].filter { !$0.isEmpty }.joined(separator: " "), centredAt: middle,
+                                  fontSize: 7.5, colour: hasOptions && options.count == 1 ? options[0].darkColour : .black, in: context)
         }
         for target in measurements.targets {
             let position = pagePosition(target.position)
@@ -148,9 +159,10 @@ enum HolePage {
         }
         if printsCompass {
             // Points along the lines count too, because the middle of a long straight can pass close to a corner.
-            let playingLine = [layout.start] + (measurements.centreline?.points ?? []) + measurements.shots.map(\.end) + [layout.end]
+            let playingLine = [layout.start] + (measurements.centreline?.points ?? []) + [layout.end]
+            let shotLines = measurements.plans.map { [layout.start] + $0.shots.map(\.end) }
             var pointsAlongLine: [CGPoint] = []
-            for (first, second) in zip(playingLine, playingLine.dropFirst()) {
+            for (first, second) in ([playingLine] + shotLines).flatMap({ Array(zip($0, $0.dropFirst())) }) {
                 for step in 0...20 {
                     let fraction = Double(step) / 20
                     pointsAlongLine.append(CGPoint(x: first.x + fraction * (second.x - first.x), y: first.y + fraction * (second.y - first.y)))
@@ -170,16 +182,28 @@ enum HolePage {
         enum Row {
             case heading(String, columns: [String])
             case values(String, columns: [String])
+            case optionName(String, colour: NSColor)
+            case shotHeading(String, columns: [String])
+            case shot(String, columns: [String])
             case space
         }
         var rows: [Row] = []
-        if !measurements.shots.isEmpty {
-            rows.append(.heading("Shots", columns: ["flat", "real"]))
-            for (index, shot) in measurements.shots.enumerated() {
-                rows.append(.values("Shot \(index + 1)", columns: [metresText(shot.carry.flat), metresText(shot.carry.real)]))
-                for hazard in shot.hazards {
-                    rows.append(.values(hazard.carryToClear == nil ? "  lands in \(hazard.name)" : "  clear \(hazard.name)",
-                                        columns: hazard.carryToClear.map { [metresText($0.flat), metresText($0.real)] } ?? []))
+        let plans = measurements.plans.filter { !$0.shots.isEmpty }
+        if !plans.isEmpty {
+            rows.append(.shotHeading("Shots", columns: ["", "necessary"]))
+            rows.append(.shotHeading("", columns: ["distance", "flat"]))
+            for plan in plans {
+                if measurements.plans.count > 1 {
+                    rows.append(.optionName(plan.option.letter + "  " + plan.name, colour: plan.option.darkColour))
+                } else if !plan.name.isEmpty {
+                    rows.append(.optionName(plan.name, colour: .black))
+                }
+                for (index, shot) in plan.shots.enumerated() {
+                    rows.append(.shot("Shot \(index + 1)", columns: [metresText(shot.carry.distance), metresText(shot.carry.necessaryFlat)]))
+                    for hazard in shot.hazards {
+                        rows.append(.shot(hazard.carryToClear == nil ? "  lands in \(hazard.name)" : "  clear \(hazard.name)",
+                                          columns: hazard.carryToClear.map { [metresText($0.distance), metresText($0.necessaryFlat)] } ?? []))
+                    }
                 }
             }
             rows.append(.space)
@@ -219,12 +243,14 @@ enum HolePage {
         let fontSize = min(8, rowHeight * 0.75)
         for (rowIndex, row) in rows.enumerated() {
             let baseline = drawingArea.maxY - rowHeight * CGFloat(rowIndex + 1) + 3
-            func drawRow(_ title: String, _ columns: [String], bold: Bool) {
+            func drawRow(_ title: String, _ columns: [String], bold: Bool, colour: NSColor = .black, lastColumnWidth: CGFloat = 25) {
                 let columnWidth: CGFloat = columns.count == 1 ? 36 : 25
-                PageDrawing.drawText(title, at: CGPoint(x: left, y: baseline), font: PageDrawing.font(fontSize, bold: bold),
-                                     maximumWidth: right - left - columnWidth * CGFloat(columns.count), in: context)
+                let widthOfColumns = columns.isEmpty ? 0 : columnWidth * CGFloat(columns.count - 1) + (columns.count == 1 ? 36 : lastColumnWidth)
+                PageDrawing.drawText(title, at: CGPoint(x: left, y: baseline), font: PageDrawing.font(fontSize, bold: bold), colour: colour,
+                                     maximumWidth: right - left - widthOfColumns, in: context)
                 for (columnIndex, text) in columns.enumerated() {
-                    let columnRight = right - columnWidth * CGFloat(columns.count - 1 - columnIndex)
+                    let isLast = columnIndex == columns.count - 1
+                    let columnRight = isLast ? right : right - lastColumnWidth - columnWidth * CGFloat(columns.count - 2 - columnIndex)
                     PageDrawing.drawText(text, at: CGPoint(x: columnRight, y: baseline),
                                          font: PageDrawing.font(bold ? fontSize * 0.85 : fontSize), alignment: .right, in: context)
                 }
@@ -232,6 +258,10 @@ enum HolePage {
             switch row {
             case let .heading(title, columns): drawRow(title, columns, bold: true)
             case let .values(title, columns): drawRow(title, columns, bold: false)
+            case let .optionName(name, colour): drawRow(name, [], bold: true, colour: colour)
+            // Wide enough for the word "necessary".
+            case let .shotHeading(title, columns): drawRow(title, columns, bold: true, lastColumnWidth: 35)
+            case let .shot(title, columns): drawRow(title, columns, bold: false, lastColumnWidth: 35)
             case .space: break
             }
         }

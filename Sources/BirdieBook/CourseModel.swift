@@ -18,7 +18,9 @@ enum CourseShapeKind: String, Codable {
     var isSurroundings: Bool { self == .water || self == .tree || self == .woods }
     var minimumPointCount: Int { isPolygon ? 3 : (self == .centreline || self == .measurement ? 2 : 1) }
     /// Drawing a new one of these replaces the old one.
-    var isLimitedToOnePerHole: Bool { self == .centreline || self == .green || self == .shotPlan }
+    var isLimitedToOnePerHole: Bool { self == .centreline || self == .green }
+    /// The course itself, which can only be changed in course editing. The rest is how a player plans to play it.
+    var belongsToCourse: Bool { self != .target && self != .shotPlan && self != .measurement }
 }
 
 struct CourseShape: Codable, Identifiable {
@@ -28,8 +30,13 @@ struct CourseShape: Codable, Identifiable {
     var points: [GeographicPoint]
     var label = ""
 
-    /// Trees are drawn as crowns of a typical size, because only their position is known.
-    static let treeCrownRadius = 3.0
+    /// Which way to play the hole a shot plan describes. Nil, as in older course files, means the first.
+    var playOption: Int?
+    /// The width of a tree in metres. Nil means that only its position is known.
+    var treeDiameter: Double?
+
+    static let typicalTreeDiameter = 6.0
+    var treeCrownRadius: Double { (treeDiameter ?? Self.typicalTreeDiameter) / 2 }
 }
 
 struct GolfHole: Codable {
@@ -38,6 +45,10 @@ struct GolfHole: Codable {
     var notes = ""
     var myTee: GeographicPoint?
     var shapes: [CourseShape] = []
+
+    var shotPlans: [CourseShape] {
+        shapes.filter { $0.kind == .shotPlan }.sorted { ($0.playOption ?? 0) < ($1.playOption ?? 0) }
+    }
 
     func firstShape(ofKind kind: CourseShapeKind) -> CourseShape? {
         shapes.first { $0.kind == kind }

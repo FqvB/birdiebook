@@ -67,6 +67,7 @@ struct CourseMapView: View {
                 distanceMeter
             }
         }
+        .background(ZoomForwarder())
         .coordinateSpace(Self.mapSpace)
         .clipped()
         .onAppear(perform: zoomToSelectedHole)
@@ -85,12 +86,13 @@ struct CourseMapView: View {
                 Image(systemName: "scope").foregroundStyle(.red).allowsHitTesting(false)
             }
         case .tree:
-            MapCircle(center: coordinates[0], radius: CourseShape.treeCrownRadius)
+            MapCircle(center: coordinates[0], radius: shape.treeCrownRadius)
                 .foregroundStyle(shape.kind.mapColour.opacity(0.45))
                 .stroke(shape.kind.mapColour, lineWidth: isSelected ? 3 : 1)
         case .shotPlan:
             MapPolyline(coordinates: [editor.hole.myTee?.coordinate].compactMap { $0 } + coordinates)
-                .stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
+                .stroke(Color(PlayOption(index: shape.playOption ?? 0).brightColour),
+                        style: StrokeStyle(lineWidth: isSelected ? 4 : 3, dash: PlayOption(index: shape.playOption ?? 0).dashes.map { $0 * 1.5 }))
         case .centreline, .measurement:
             MapPolyline(coordinates: coordinates).stroke(shape.kind.mapColour, lineWidth: isSelected ? 4 : 2)
         default:
@@ -100,19 +102,22 @@ struct CourseMapView: View {
         }
     }
 
-    /// The flat and real carry of each shot, also while the plan is being drawn.
+    /// The distance of each shot, and what it would have to carry on flat ground.
     @MapContentBuilder
     private var shotDistances: some MapContent {
         if let measurements = shotPlanMeasurements {
-            ForEach(Array(measurements.shots.enumerated()), id: \.offset) { _, shot in
+            ForEach(Array(measurements.labelledShots.enumerated()), id: \.offset) { _, item in
+                let shot = item.shot
                 let middle = CGPoint(x: (shot.start.x + shot.end.x) / 2, y: (shot.start.y + shot.end.y) / 2)
                 Annotation("", coordinate: measurements.projection.geographicPoint(fromMetres: middle).coordinate) {
                     VStack(spacing: 0) {
-                        Text(String(format: "%.0f m", shot.carry.flat)).bold()
-                        if let real = shot.carry.real { Text(String(format: "real %.0f", real)).font(.caption2) }
+                        Text((item.letters.isEmpty ? "" : item.letters + "  ") + String(format: "%.0f m", shot.carry.distance)).bold()
+                        if let necessaryFlat = shot.carry.necessaryFlat {
+                            Text(String(format: "necessary flat %.0f", necessaryFlat)).font(.caption2)
+                        }
                     }
                     .font(.caption).padding(.horizontal, 5).padding(.vertical, 2)
-                    .foregroundStyle(.white).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 5))
+                    .foregroundStyle(item.letters.count == 1 ? Color(item.options[0].brightColour) : .white).background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 5))
                     .allowsHitTesting(false)
                 }
             }
@@ -148,20 +153,13 @@ struct CourseMapView: View {
     }
 
     private var shotPlanMeasurements: HoleMeasurements? {
-        var hole = editor.hole
-        if editor.activeTool == .shotPlan, !editor.pointsBeingDrawn.isEmpty {
-            hole.shapes.removeAll { $0.kind == .shotPlan }
-            hole.shapes.append(CourseShape(kind: .shotPlan, points: editor.pointsBeingDrawn))
-        }
-        guard hole.firstShape(ofKind: .shotPlan) != nil else { return nil }
-        return HoleMeasurements(hole: hole, terrain: editor.terrain)
+        editor.hole.shotPlans.isEmpty ? nil : HoleMeasurements(hole: editor.hole, terrain: editor.terrain)
     }
 
     @MapContentBuilder
     private var drawingInProgress: some MapContent {
         if let kind = editor.activeTool.drawnShapeKind {
-            let startingPoint = kind == .shotPlan ? editor.hole.myTee : nil
-            let coordinates = ([startingPoint].compactMap { $0 } + editor.pointsBeingDrawn).map(\.coordinate)
+            let coordinates = editor.pointsBeingDrawn.map(\.coordinate)
             if coordinates.count >= 3, kind.isPolygon {
                 MapPolygon(coordinates: coordinates).foregroundStyle(kind.mapColour.opacity(0.35))
             }
@@ -180,6 +178,7 @@ struct CourseMapView: View {
             if let kind = editor.activeTool.drawnShapeKind {
                 sides(of: editor.pointsBeingDrawn, kind: kind, isDrawn: true, mapProxy) { .drawnSide(newPointIndex: $0) }
             }
+            // Also the first end of a measurement.
             ForEach(Array(editor.pointsBeingDrawn.enumerated()), id: \.offset) { pointIndex, point in
                 pointHandle(for: .drawnPoint(pointIndex: pointIndex), at: point, mapProxy) { editor.deleteDrawnPoint(at: pointIndex) }
             }
@@ -211,10 +210,10 @@ struct CourseMapView: View {
         return length < 18 * Double(positions.count)
     }
 
-    /// The selected shape, and always the shot plan, so that shots can be tried out without selecting the line first.
+    /// The selected shape and, outside course editing, always the shot plans, so that shots can be tried out without selecting the line first.
     private var shapesWithHandles: [CourseShape] {
-        let shotPlan = editor.activeTool == .select ? editor.hole.firstShape(ofKind: .shotPlan) : nil
-        return [editor.selectedShape, shotPlan?.id == editor.selectedShapeID ? nil : shotPlan].compactMap { $0 }
+        let shotPlans = editor.activeTool == .select && !editor.isEditingCourse ? editor.hole.shotPlans.filter { $0.id != editor.selectedShapeID } : []
+        return shotPlans + [editor.selectedShape].compactMap { $0 } // The selected one last, so that it lies on top.
     }
 
     /// Follows the cursor while an end of a shot is dragged.
@@ -244,25 +243,26 @@ struct CourseMapView: View {
         }
         guard let measurements = shotPlanMeasurements else { return nil }
         let landedShotCount: Int
+        var plan = measurements.plans.first { $0.id == editor.activePlan?.id } ?? measurements.plans[0]
         switch point {
         case .myTee: landedShotCount = 0
         case let .shapePoint(shapeID, pointIndex), let .shapeSide(shapeID, pointIndex):
-            guard shapeID == editor.hole.firstShape(ofKind: .shotPlan)?.id else { return nil }
+            guard let draggedPlan = measurements.plans.first(where: { $0.id == shapeID }) else { return nil }
+            plan = draggedPlan
             landedShotCount = pointIndex + 1
-        case let .drawnPoint(pointIndex), let .drawnSide(pointIndex):
-            guard editor.activeTool == .shotPlan else { return nil }
-            landedShotCount = pointIndex + 1
+        case .drawnPoint, .drawnSide: return nil
         }
-        guard landedShotCount <= measurements.shots.count else { return nil }
+        guard landedShotCount <= plan.shots.count else { return nil }
         func text(_ shotIndex: Int) -> String {
-            let carry = measurements.shots[shotIndex].carry
-            return String(format: "Shot %d: %.0f m", shotIndex + 1, carry.flat) + (carry.real.map { String(format: ", real %.0f", $0) } ?? "")
+            let carry = plan.shots[shotIndex].carry
+            return String(format: "Shot %d: %.0f m", shotIndex + 1, carry.distance)
+                + (carry.necessaryFlat.map { String(format: ", necessary flat %.0f", $0) } ?? "")
         }
         var lines: [String] = []
         if landedShotCount > 0 { lines.append(text(landedShotCount - 1)) }
-        if landedShotCount < measurements.shots.count {
+        if landedShotCount < plan.shots.count {
             lines.append(text(landedShotCount))
-        } else if let green = measurements.green, let end = measurements.shots.last?.end, !green.contains(end) {
+        } else if let green = measurements.green, let end = plan.shots.last?.end, !green.contains(end) {
             lines.append(String(format: "To green: %.0f m", distanceBetween(end, green.centroid)))
         }
         return lines

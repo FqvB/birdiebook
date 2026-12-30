@@ -68,19 +68,26 @@ To make the disk image for a release, run `./build_app.sh dmg`. This needs Xcode
 
 ## Mark up a hole
 
-Choose a hole on the left, then a tool above the map.
+Choose a hole on the left, then a tool above the map. These tools are always there, for planning how to play the hole:
 
 | Tool | What to do |
 |---|---|
-| Select | Click a shape to select it |
+| Select | Click a shot, target or measurement to select it |
 | My tee | Click where you tee off. You can also drag the yellow marker |
-| Centreline | Click from the tee to the middle of the green, with a point at each bend |
-| Green, Bunker, Water | Click once inside it, and the edge is found by colour |
-| Fairway, Woods | Click around the edge |
-| Tree | Click each tree. The tool stays on until you press Return |
 | Target | Click a spot, such as a layup, then type its name on the left |
 | Shots | Click where each shot lands, starting with the tee shot |
 | Measure | Click two points to measure between them, as often as you like. Press Return when you are done |
+
+To change the course itself, turn on **Edit course** above the map. Turn it off again when you are done, so that nothing on
+the course is moved by accident. A new course starts with it on. It adds these tools, and **Select** then picks the shapes
+of the course instead of your shots:
+
+| Tool | What to do |
+|---|---|
+| Centreline | Click from the tee to the middle of the green, with a point at each bend |
+| Green, Bunker, Water | Click once inside it, and the edge is found by colour |
+| Fairway, Woods | Click around the edge |
+| Tree | Set the size, then click each tree. The tool stays on until you press Return |
 
 Press **Return** to finish a line or an outline. A hole has one centreline and one green, so drawing a new one
 replaces the old one.
@@ -100,14 +107,21 @@ select it and press **Delete**. Measurements are flat distances and are also pri
 
 The map shows the approximate length and width of the green beside it, seen from where you approach.
 
-**To plan your shots:** set your tee, press **S**, click where each shot lands and press **Return**. The distances show
-while you draw. Drag a landing point or your tee at any time to try something else. The distances follow the cursor.
+**To plan your shots:** set your tee, press **S** and click where each shot lands. Every shot is saved at once. To add more
+later, press **S** again and carry on from the last one. **Delete** takes back the last shot. Drag a landing point or your
+tee at any time to try something else. The distances follow the cursor.
 
-**To add trees:** press **T** and click each one, or use **Woods** for a dense group. New courses get the trees that
+**To plan another way to play the hole,** such as going for a par 5 in two or laying up, press **Add option** and click its
+shots. You can have up to four, each with its own colour, letter and line pattern. Type a name for it, such as `On in 2`.
+Click close to where another option lands to use exactly the same spot. Press a letter to go back to that option.
+
+**To add trees:** turn on **Edit course**, press **T**, set the size with the slider and click each one, or use **Woods** for a dense group. New courses get the trees that
 OpenStreetMap has. For a course without any, choose **Add trees from OpenStreetMap** in the course menu. It often has
 only a few. Everything you don't mark is drawn as rough.
 
-**To correct a shape,** select it, then:
+To change the size of a tree later, select it and move the slider.
+
+**To correct a shape,** turn on **Edit course** and select it, then:
 
 - drag a white point to move it
 - drag a side to add a point there and pull it into place
@@ -117,13 +131,13 @@ This also works on a shape you are still drawing.
 
 | Key | Action |
 |---|---|
-| B | Start a bunker |
+| B | Start a bunker, in course editing |
 | M | Start measuring |
-| T | Start adding trees |
-| S | Start a shot plan |
+| T | Start adding trees, in course editing |
+| S | Add shots |
 | Return | Finish the shape |
 | Escape | Cancel the shape |
-| Delete | Delete the selected shape, or undo the last step while drawing |
+| Delete | Delete the selected shape, the last shot, or the last step while drawing |
 | ⌘Z | Undo |
 | ⇧⌘Z | Redo |
 | ⌘, | Open the settings |
@@ -145,11 +159,11 @@ its own choice.
 
 **Hole page**
 
-- **Shots** gives the carry of each shot in your plan:
-  - **Flat** is the distance on the map.
-  - **Real** adds 1 m for every metre the landing spot is higher than the start, and takes off 1 m for every metre it is
-    lower. This is a common rule of thumb. It does not include wind, temperature, altitude or roll. It shows "–" without
-    elevation data.
+- **Shots** lists each shot in your plan. With several options, each has its colour and letter, also on the drawing:
+  - **Distance** is how far it is on the map.
+  - **Necessary flat** is how far the shot would have to carry on flat ground. It adds 1 m for every metre the landing spot
+    is higher than the start, and takes off 1 m for every metre it is lower. This is a common rule of thumb. It does not
+    include wind, temperature, altitude or roll. It shows "–" without elevation data.
   - **Clear B1** is the carry you need to get over a hazard on that line. **Lands in B1** means the shot ends in it.
 - **Length** runs from your tee along the centreline.
 - **Carry** is the straight-line distance from your tee to the front and far edge of each hazard. Past a dogleg it is
@@ -159,7 +173,7 @@ its own choice.
 - **Elevation change** is positive when the green is higher.
 
 The colours are pale green for fairway, mid green for rough, bright green for the green, dark green for trees, sand for
-bunkers and blue for water. Single trees are drawn 6 m wide, whatever their real size.
+bunkers and blue for water. Single trees are drawn in the size you set, or 6 m wide if you set none.
 
 **Green page**
 

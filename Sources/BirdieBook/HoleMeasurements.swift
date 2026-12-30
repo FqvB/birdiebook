@@ -17,10 +17,11 @@ struct HoleMeasurements {
         let elevationChangeToGreen: Double?
     }
 
-    /// How far a shot has to carry. The real carry adds 1 m for each metre uphill and takes off 1 m for each metre downhill.
+    /// How far a shot has to carry. The necessary flat carry is what the same shot would have to carry on flat ground:
+    /// 1 m more for each metre uphill and 1 m less for each metre downhill.
     struct Carry {
-        let flat: Double
-        let real: Double?
+        let distance: Double
+        let necessaryFlat: Double?
     }
 
     struct Shot {
@@ -31,8 +32,16 @@ struct HoleMeasurements {
         let hazards: [(name: String, carryToClear: Carry?)]
     }
 
+    /// The shots of one way to play the hole.
+    struct Plan {
+        let id: UUID
+        let option: PlayOption
+        let name: String
+        let shots: [Shot]
+    }
+
     let projection: LocalMetreProjection
-    let shots: [Shot]
+    let plans: [Plan]
     let myTee: CGPoint?
     let centreline: Polyline?
     let green: Polygon?
@@ -76,7 +85,11 @@ struct HoleMeasurements {
         self.green = green
         length = myTee.flatMap { tee in centreline?.length(startingFrom: tee) }
         self.hazards = hazards(ofKind: .bunker, letter: "B") + hazards(ofKind: .water, letter: "W")
-        shots = Self.shots(of: hole, hazards: self.hazards, projection: projection, terrain: terrain)
+        let allHazards = self.hazards
+        plans = hole.shotPlans.map { shape in
+            Plan(id: shape.id, option: PlayOption(index: shape.playOption ?? 0), name: shape.label,
+                 shots: Self.shots(of: shape, from: hole.myTee, hazards: allHazards, projection: projection, terrain: terrain))
+        }
         targets = hole.shapes.filter { $0.kind == .target }.map { shape in
             let position = projection.metres(from: shape.points[0])
             return Target(label: shape.label, position: position, green: green?.frontMiddleBackDistances(from: position),
@@ -86,8 +99,24 @@ struct HoleMeasurements {
         elevationChangeFromTeeToGreen = elevationChangeToGreen(from: hole.myTee)
     }
 
-    private static func shots(of hole: GolfHole, hazards: [Hazard], projection: LocalMetreProjection, terrain: Terrain?) -> [Shot] {
-        guard let myTee = hole.myTee, let shotPlan = hole.firstShape(ofKind: .shotPlan) else { return [] }
+    /// Every shot once, with the letters of the options that share it. A hole with a single plan needs no letters.
+    var labelledShots: [(shot: Shot, letters: String, options: [PlayOption])] {
+        var result: [(shot: Shot, letters: String, options: [PlayOption])] = []
+        for plan in plans {
+            for shot in plan.shots {
+                if let index = result.firstIndex(where: { $0.shot.start == shot.start && $0.shot.end == shot.end }) {
+                    result[index].letters += plan.option.letter
+                    result[index].options.append(plan.option)
+                } else {
+                    result.append((shot, plan.option.letter, [plan.option]))
+                }
+            }
+        }
+        return plans.count > 1 ? result : result.map { ($0.shot, "", $0.options) }
+    }
+
+    private static func shots(of shotPlan: CourseShape, from myTee: GeographicPoint?, hazards: [Hazard], projection: LocalMetreProjection, terrain: Terrain?) -> [Shot] {
+        guard let myTee else { return [] }
         let spots = ([myTee] + shotPlan.points).map(projection.metres)
         func elevation(at position: CGPoint) -> Double? { terrain?.elevation(at: projection.geographicPoint(fromMetres: position)) }
 
@@ -98,9 +127,9 @@ struct HoleMeasurements {
             func carry(_ distance: Double) -> Carry {
                 let landing = CGPoint(x: start.x + direction.x * distance, y: start.y + direction.y * distance)
                 guard let startHeight = elevation(at: start), let landingHeight = elevation(at: landing) else {
-                    return Carry(flat: distance, real: nil)
+                    return Carry(distance: distance, necessaryFlat: nil)
                 }
-                return Carry(flat: distance, real: distance + landingHeight - startHeight)
+                return Carry(distance: distance, necessaryFlat: distance + landingHeight - startHeight)
             }
             let crossedHazards = hazards.compactMap { hazard -> (name: String, carryToClear: Carry?)? in
                 if hazard.polygon.contains(end) { return (hazard.name, nil) }

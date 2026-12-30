@@ -21,18 +21,18 @@ enum EditorTool: String, CaseIterable, Identifiable {
     /// The kind of multi-point shape this tool draws, if any.
     var drawnShapeKind: CourseShapeKind? {
         switch self {
-        case .select, .myTee, .target, .tree: nil
+        case .select, .myTee, .target, .tree, .measurement, .shotPlan: nil
         case .centreline: .centreline
         case .fairway: .fairway
         case .green: .green
         case .bunker: .bunker
         case .water: .water
         case .woods: .woods
-        case .shotPlan: .shotPlan
-        case .measurement: .measurement
         }
     }
 
+    /// Tools that change the course itself, which are only there while the course is being edited.
+    var editsCourse: Bool { drawnShapeKind != nil || self == .tree }
     var canFindEdge: Bool { drawnShapeKind.map(ColourOutline.canFind) ?? false }
 }
 
@@ -63,6 +63,13 @@ final class CourseEditor: ObservableObject {
     @Published private(set) var pointsBeingDrawn: [GeographicPoint] = []
     @Published private(set) var visiblePage = VisiblePage.map
     @Published var selectedShapeID: UUID?
+    /// Off, so that the course is not changed by accident while planning how to play it.
+    @Published private(set) var isEditingCourse = false
+    /// The way to play the hole that new shots are added to.
+    @Published private(set) var activePlayOption = 0
+    @Published private(set) var treeDiameter = UserDefaults.standard.object(forKey: CourseEditor.treeDiameterKey) as? Double
+        ?? CourseShape.typicalTreeDiameter
+    static let treeDiameters = 2.0...24.0
     /// Bunkers, greens and water are outlined from one click inside them, instead of a click at every point.
     @Published var findsEdges = UserDefaults.standard.object(forKey: CourseEditor.findsEdgesKey) as? Bool ?? true {
         didSet {
@@ -96,6 +103,7 @@ final class CourseEditor: ObservableObject {
     private var isDragging = false
 
     private static let findsEdgesKey = "findsEdges"
+    private static let treeDiameterKey = "treeDiameter"
     private static let lastCourseKey = "lastCourseName"
 
     init() {
@@ -119,6 +127,7 @@ final class CourseEditor: ObservableObject {
         do {
             course = try newFolder.load()
             isSavingAllowed = true
+            isEditingCourse = course.holes.allSatisfy(\.shapes.isEmpty)
             UserDefaults.standard.set(newFolder.name, forKey: Self.lastCourseKey)
         } catch {
             message = "\(newFolder.name) could not be loaded, so nothing will be saved.\n\n\(error.localizedDescription)"
@@ -307,12 +316,21 @@ final class CourseEditor: ObservableObject {
     }
 
     private func restore(_ version: CourseVersion) {
-        let selectedShapeID = selectedShapeID
+        let selectedShapeID = selectedShapeID, tool = activeTool, playOption = activePlayOption
+        let staysOnHole = version.holeNumber == selectedHoleNumber
         selectHole(version.holeNumber)
+        if staysOnHole {
+            activeTool = tool
+            activePlayOption = playOption
+        }
         var holes = version.holes
         for index in holes.indices { holes[index].notes = course.holes[index].notes }
         course.holes = holes
-        if hole.shapes.contains(where: { $0.id == selectedShapeID }) { self.selectedShapeID = selectedShapeID }
+        if activeTool == .shotPlan {
+            self.selectedShapeID = activePlan?.id
+        } else if let shape = hole.shapes.first(where: { $0.id == selectedShapeID }), isEditingCourse || !shape.kind.belongsToCourse {
+            self.selectedShapeID = selectedShapeID
+        }
         save()
     }
 
@@ -343,17 +361,85 @@ final class CourseEditor: ObservableObject {
         finishDrawing()
         selectedShapeID = nil
         activeTool = .select
+        activePlayOption = 0
         selectedHoleNumber = number
     }
 
-    func selectTool(_ tool: EditorTool) {
+    var availableTools: [EditorTool] { EditorTool.allCases.filter { isEditingCourse || !$0.editsCourse } }
+
+    func setEditingCourse(_ isEditing: Bool) {
         finishDrawing()
+        isEditingCourse = isEditing
+        guard !isEditing else { return }
+        if activeTool.editsCourse { activeTool = .select }
+        if selectedShape?.kind.belongsToCourse == true { selectedShapeID = nil }
+    }
+
+    func selectTool(_ tool: EditorTool) {
+        guard isEditingCourse || !tool.editsCourse else { return }
+        finishDrawing()
+        let selectedPlan = selectedShape?.kind == .shotPlan ? selectedShape : nil
         selectedShapeID = nil
         guard tool != .shotPlan || hole.myTee != nil else {
             message = "Set your tee on this hole first, because the shot plan starts there."
             return
         }
         activeTool = tool
+        if tool == .shotPlan { selectPlayOption((selectedPlan ?? activePlan ?? hole.shotPlans.first)?.playOption ?? 0) }
+    }
+
+    // MARK: Shots
+
+    var activePlan: CourseShape? { hole.shotPlans.first { ($0.playOption ?? 0) == activePlayOption } }
+
+    /// The options that have shots, and the one that is about to get its first.
+    var playOptions: [PlayOption] {
+        Set(hole.shotPlans.map { $0.playOption ?? 0 } + [activePlayOption]).sorted().map(PlayOption.init)
+    }
+
+    /// Nil when every option is taken, or when the active one is still empty.
+    var nextPlayOption: Int? {
+        guard activePlan != nil else { return nil }
+        return (0..<PlayOption.largestCount).first { index in !playOptions.contains { $0.index == index } }
+    }
+
+    /// The plan is selected, so that its points can be dragged and it can be named.
+    func selectPlayOption(_ index: Int) {
+        activePlayOption = index
+        selectedShapeID = activePlan?.id
+    }
+
+    /// Every shot is saved at once, so the next one always starts where the last one landed.
+    private func addShot(landingAt clickedPoint: GeographicPoint) {
+        // Options often share a tee shot, so a click close to where another one lands means the same spot.
+        let projection = LocalMetreProjection(origin: clickedPoint)
+        let sharedPoint = hole.shotPlans.filter { $0.id != activePlan?.id }.flatMap(\.points)
+            .map { (point: $0, distance: distanceBetween(projection.metres(from: $0), .zero)) }
+            .filter { $0.distance < 5 }.min { $0.distance < $1.distance }?.point
+        let point = sharedPoint ?? clickedPoint
+        if let activePlan, let index = hole.shapes.firstIndex(where: { $0.id == activePlan.id }) {
+            changeHole { $0.shapes[index].points.append(point) }
+        } else {
+            changeHole { $0.shapes.append(CourseShape(kind: .shotPlan, points: [point], playOption: activePlayOption)) }
+        }
+        selectedShapeID = activePlan?.id
+    }
+
+    // MARK: Trees
+
+    /// Changes the selected tree, and the size of the next ones.
+    func setTreeDiameter(_ diameter: Double) {
+        treeDiameter = diameter.rounded()
+        UserDefaults.standard.set(treeDiameter, forKey: Self.treeDiameterKey)
+        if let index = hole.shapes.firstIndex(where: { $0.id == selectedShapeID && $0.kind == .tree }) {
+            course.holes[selectedHoleNumber - 1].shapes[index].treeDiameter = treeDiameter
+        }
+    }
+
+    /// Called when the size slider is taken and let go, so that one drag is one step to undo.
+    func resizeTree(isStarting: Bool) {
+        guard selectedShape?.kind == .tree else { return }
+        if isStarting { recordUndo() } else { save() }
     }
 
     func handleMapClick(at point: GeographicPoint) {
@@ -371,7 +457,9 @@ final class CourseEditor: ObservableObject {
             activeTool = .select
             selectedShapeID = target.id
         case .tree: // The tool stays active, so that a row of trees takes one click each.
-            changeHole { $0.shapes.append(CourseShape(kind: .tree, points: [point])) }
+            changeHole { $0.shapes.append(CourseShape(kind: .tree, points: [point], treeDiameter: treeDiameter)) }
+        case .shotPlan:
+            addShot(landingAt: point)
         case .measurement: // Stays active too. The new line is selected, so that its ends can be dragged.
             addDrawnPoint(point)
             selectedShapeID = nil
@@ -524,8 +612,13 @@ final class CourseEditor: ObservableObject {
 
     /// Does nothing when the shape would have too few points left.
     func deletePoint(at pointIndex: Int, inShape shapeID: UUID) {
-        guard let shape = hole.shapes.first(where: { $0.id == shapeID }), shape.points.indices.contains(pointIndex),
-              shape.points.count > shape.kind.minimumPointCount else { return }
+        guard let shape = hole.shapes.first(where: { $0.id == shapeID }), shape.points.indices.contains(pointIndex) else { return }
+        if shape.kind == .shotPlan, shape.points.count == 1 {
+            changeHole { $0.shapes.removeAll { $0.id == shapeID } }
+            selectedShapeID = nil
+            return
+        }
+        guard shape.points.count > shape.kind.minimumPointCount else { return }
         recordUndo()
         changePoints(ofShape: shapeID) { $0.remove(at: pointIndex) }
         save()
@@ -540,27 +633,33 @@ final class CourseEditor: ObservableObject {
     private func shape(at point: GeographicPoint) -> CourseShape? {
         let projection = LocalMetreProjection(origin: point)
         func metrePoints(_ shape: CourseShape) -> [CGPoint] { shape.points.map(projection.metres) }
+        // Either the course or the plans for it, so that neither gets in the way of the other.
+        let shapes = hole.shapes.filter { $0.kind.belongsToCourse == isEditingCourse }
+        // Lines are easier to hit while the course under them cannot be selected.
+        let reach = isEditingCourse ? 3.0 : 8.0
 
-        if let target = hole.shapes.first(where: { shape in
-            shape.kind == .target && metrePoints(shape).contains { distanceBetween($0, .zero) < 5 }
+        if let target = shapes.first(where: { shape in
+            shape.kind == .target && metrePoints(shape).contains { distanceBetween($0, .zero) < max(reach, 5) }
         }) { return target }
-        if let tree = hole.shapes.first(where: { shape in
-            shape.kind == .tree && metrePoints(shape).contains { distanceBetween($0, .zero) < CourseShape.treeCrownRadius }
+        if let tree = shapes.first(where: { shape in
+            shape.kind == .tree && metrePoints(shape).contains { distanceBetween($0, .zero) < shape.treeCrownRadius }
         }) { return tree }
 
-        if let measurement = hole.shapes.first(where: { shape in
-            shape.kind == .measurement && Polyline(points: metrePoints(shape)).distance(to: .zero) < 3
+        if let measurement = shapes.first(where: { shape in
+            shape.kind == .measurement && Polyline(points: metrePoints(shape)).distance(to: .zero) < reach
         }) { return measurement }
 
-        if let shotPlan = hole.firstShape(ofKind: .shotPlan), let myTee = hole.myTee,
-           Polyline(points: [projection.metres(from: myTee)] + metrePoints(shotPlan)).distance(to: .zero) < 3 { return shotPlan }
+        if !isEditingCourse, let myTee = hole.myTee {
+            func distance(_ plan: CourseShape) -> Double { Polyline(points: [projection.metres(from: myTee)] + metrePoints(plan)).distance(to: .zero) }
+            if let nearestPlan = hole.shotPlans.min(by: { distance($0) < distance($1) }), distance(nearestPlan) < reach { return nearestPlan }
+        }
 
-        let smallestPolygon = hole.shapes
+        let smallestPolygon = shapes
             .filter { $0.kind.isPolygon && Polygon(points: metrePoints($0)).contains(.zero) }
             .min { Polygon(points: metrePoints($0)).area < Polygon(points: metrePoints($1)).area }
         if let smallestPolygon, smallestPolygon.kind != .fairway { return smallestPolygon }
 
-        let centreline = hole.shapes.first {
+        let centreline = shapes.first {
             $0.kind == .centreline && Polyline(points: metrePoints($0)).distance(to: .zero) < 3
         }
         return centreline ?? smallestPolygon
@@ -591,7 +690,7 @@ final class CourseEditor: ObservableObject {
         case "t":
             selectTool(.tree)
         case "\r", "\u{3}":
-            if activeTool == .tree || activeTool == .measurement {
+            if activeTool == .tree || activeTool == .measurement || activeTool == .shotPlan {
                 selectTool(.select)
                 return true
             }
@@ -600,7 +699,13 @@ final class CourseEditor: ObservableObject {
         case "\u{1B}":
             cancelDrawing()
         case "\u{7F}":
-            if pointsBeingDrawn.isEmpty { deleteSelectedShape() } else { undo() }
+            if activeTool == .shotPlan, let activePlan {
+                deletePoint(at: activePlan.points.count - 1, inShape: activePlan.id)
+            } else if pointsBeingDrawn.isEmpty {
+                deleteSelectedShape()
+            } else {
+                undo()
+            }
         default:
             return false
         }
