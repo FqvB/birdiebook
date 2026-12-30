@@ -1,0 +1,223 @@
+import AppKit
+import SwiftUI
+
+enum EditorTool: String, CaseIterable, Identifiable {
+    case select = "Select"
+    case myTee = "My tee"
+    case centreline = "Centreline"
+    case fairway = "Fairway"
+    case green = "Green"
+    case bunker = "Bunker (B)"
+    case water = "Water"
+    case target = "Target"
+
+    var id: Self { self }
+
+    /// The kind of multi-point shape this tool draws, if any.
+    var drawnShapeKind: CourseShapeKind? {
+        switch self {
+        case .select, .myTee, .target: nil
+        case .centreline: .centreline
+        case .fairway: .fairway
+        case .green: .green
+        case .bunker: .bunker
+        case .water: .water
+        }
+    }
+}
+
+/// A point on the map that can be dragged.
+enum DraggablePoint: Hashable {
+    case myTee
+    case shapePoint(shapeID: UUID, pointIndex: Int)
+}
+
+@MainActor
+final class CourseEditor: ObservableObject {
+    @Published private(set) var course = GolfCourse()
+    @Published private(set) var selectedHoleNumber = 1
+    @Published private(set) var activeTool = EditorTool.select
+    @Published private(set) var pointsBeingDrawn: [GeographicPoint] = []
+    @Published var selectedShapeID: UUID?
+    @Published var errorMessage: String?
+
+    /// Earlier versions of single holes, newest last.
+    private var undoHistory: [GolfHole] = []
+    /// Stays false when course.json could not be read, so that a damaged file is never overwritten.
+    private var isSavingAllowed = false
+    private var isDragging = false
+
+    init() {
+        do {
+            course = try CourseFile.loadOrImport()
+            isSavingAllowed = true
+        } catch {
+            errorMessage = "The course could not be loaded, so nothing will be saved.\n\n\(error.localizedDescription)"
+        }
+    }
+
+    var hole: GolfHole { course.holes[selectedHoleNumber - 1] }
+    var selectedShape: CourseShape? { hole.shapes.first { $0.id == selectedShapeID } }
+    var canUndo: Bool { !pointsBeingDrawn.isEmpty || !undoHistory.isEmpty }
+
+    // MARK: Changing the course
+
+    private func changeHole(recordingUndo: Bool = true, _ change: (inout GolfHole) -> Void) {
+        if recordingUndo { undoHistory.append(hole) }
+        change(&course.holes[selectedHoleNumber - 1])
+        save()
+    }
+
+    private func save() {
+        guard isSavingAllowed else { return }
+        do {
+            try CourseFile.save(course)
+        } catch {
+            errorMessage = "course.json could not be saved.\n\n\(error.localizedDescription)"
+        }
+    }
+
+    /// Notes stay out of the undo history because the text field has its own undo.
+    func setNotes(_ notes: String) { changeHole(recordingUndo: false) { $0.notes = notes } }
+    func setPar(_ par: Int) { changeHole { $0.par = par } }
+
+    func setLabelOfSelectedShape(_ label: String) {
+        guard let index = hole.shapes.firstIndex(where: { $0.id == selectedShapeID }) else { return }
+        changeHole(recordingUndo: false) { $0.shapes[index].label = label }
+    }
+
+    func deleteSelectedShape() {
+        guard selectedShape != nil else { return }
+        changeHole { [selectedShapeID] hole in hole.shapes.removeAll { $0.id == selectedShapeID } }
+        selectedShapeID = nil
+    }
+
+    /// Takes back the last clicked point while drawing, otherwise the last change to the course.
+    func undo() {
+        if !pointsBeingDrawn.isEmpty {
+            pointsBeingDrawn.removeLast()
+        } else if var previousHole = undoHistory.popLast() {
+            selectHole(previousHole.number)
+            previousHole.notes = hole.notes
+            changeHole(recordingUndo: false) { $0 = previousHole }
+        }
+    }
+
+    // MARK: Tools
+
+    func selectHole(_ number: Int) {
+        finishDrawing()
+        selectedShapeID = nil
+        activeTool = .select
+        selectedHoleNumber = number
+    }
+
+    func selectTool(_ tool: EditorTool) {
+        finishDrawing()
+        selectedShapeID = nil
+        activeTool = tool
+    }
+
+    func handleMapClick(at point: GeographicPoint) {
+        NSApp.keyWindow?.makeFirstResponder(nil) // Leave the notes field so that B and Return reach the map.
+        switch activeTool {
+        case .select:
+            selectedShapeID = shape(at: point)?.id
+        case .myTee:
+            changeHole { $0.myTee = point }
+            activeTool = .select
+        case .target:
+            let targetCount = hole.shapes.filter { $0.kind == .target }.count
+            let target = CourseShape(kind: .target, points: [point], label: "Target \(targetCount + 1)")
+            changeHole { $0.shapes.append(target) }
+            activeTool = .select
+            selectedShapeID = target.id
+        default:
+            pointsBeingDrawn.append(point)
+        }
+    }
+
+    /// Keeps the shape being drawn if it has enough points, otherwise drops it.
+    func finishDrawing() {
+        defer { pointsBeingDrawn = [] }
+        guard let kind = activeTool.drawnShapeKind, pointsBeingDrawn.count >= kind.minimumPointCount else { return }
+        let newShape = CourseShape(kind: kind, points: pointsBeingDrawn)
+        changeHole { hole in
+            if kind.isLimitedToOnePerHole { hole.shapes.removeAll { $0.kind == kind } }
+            hole.shapes.append(newShape)
+            if kind == .centreline, hole.myTee == nil { hole.myTee = newShape.points.first }
+        }
+        selectedShapeID = newShape.id
+        activeTool = .select
+    }
+
+    func cancelDrawing() {
+        pointsBeingDrawn = []
+        activeTool = .select
+        selectedShapeID = nil
+    }
+
+    func drag(_ draggedPoint: DraggablePoint, to location: GeographicPoint) {
+        changeHole(recordingUndo: !isDragging) { hole in
+            switch draggedPoint {
+            case .myTee:
+                hole.myTee = location
+            case let .shapePoint(shapeID, pointIndex):
+                guard let shapeIndex = hole.shapes.firstIndex(where: { $0.id == shapeID }) else { return }
+                hole.shapes[shapeIndex].points[pointIndex] = location
+            }
+        }
+        isDragging = true
+    }
+
+    func endDrag() { isDragging = false }
+
+    /// The smallest shape under a click, so that a bunker inside a fairway can be picked.
+    private func shape(at point: GeographicPoint) -> CourseShape? {
+        let projection = LocalMetreProjection(origin: point)
+        func metrePoints(_ shape: CourseShape) -> [CGPoint] { shape.points.map(projection.metres) }
+
+        if let target = hole.shapes.first(where: { shape in
+            shape.kind == .target && metrePoints(shape).contains { distanceBetween($0, .zero) < 5 }
+        }) { return target }
+
+        let smallestPolygon = hole.shapes
+            .filter { $0.kind.isPolygon && Polygon(points: metrePoints($0)).contains(.zero) }
+            .min { Polygon(points: metrePoints($0)).area < Polygon(points: metrePoints($1)).area }
+        if let smallestPolygon, smallestPolygon.kind != .fairway { return smallestPolygon }
+
+        let centreline = hole.shapes.first {
+            $0.kind == .centreline && Polyline(points: metrePoints($0)).distance(to: .zero) < 3
+        }
+        return centreline ?? smallestPolygon
+    }
+
+    // MARK: Keyboard
+
+    /// Returns true when the key was used. Keys typed into a text field are left alone.
+    func handleKeyDown(_ event: NSEvent) -> Bool {
+        guard event.window?.attachedSheet == nil, !(event.window?.firstResponder is NSText) else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control])
+        let character = event.charactersIgnoringModifiers?.lowercased()
+
+        if modifiers == .command, character == "z" {
+            undo()
+            return true
+        }
+        guard modifiers.isEmpty else { return false }
+        switch character {
+        case "b":
+            selectTool(.bunker)
+        case "\r", "\u{3}":
+            guard activeTool.drawnShapeKind != nil else { return false }
+            finishDrawing()
+        case "\u{1B}":
+            cancelDrawing()
+        case "\u{7F}":
+            if pointsBeingDrawn.isEmpty { deleteSelectedShape() } else { undo() }
+        default:
+            return false
+        }
+        return true
+    }
+}
