@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="128" alt="BirdieBook logo">
+
 # BirdieBook
 
 A Mac app for making yardage books for golf tournaments, for any course in the world. You mark up a course on a
@@ -5,9 +7,19 @@ satellite map, and BirdieBook makes print-ready pages with carries, distances, e
 
 ![A hole page and its green page on one A4 sheet](docs/sample-sheet.png)
 
-## Launch
+## Install
 
-You need macOS 14 or later and Apple's command line tools. To install the tools, run `xcode-select --install`.
+You need macOS 14 or later. The map needs an internet connection.
+
+1. Download `BirdieBook.dmg` from the [latest release](https://github.com/FqvB/birdiebook/releases/latest).
+2. Open it and drag BirdieBook to Applications.
+3. Open BirdieBook. The first time, macOS says it cannot check the app, because it is not registered with Apple. Press
+   **Done**, open **System Settings → Privacy & Security**, scroll down and press **Open Anyway**.
+4. If macOS asks whether it may use your Documents folder, allow it. Your courses are kept in `Documents/BirdieBook`.
+
+## Build it yourself
+
+You need Apple's command line tools. To install them, run `xcode-select --install`.
 
 ```sh
 git clone https://github.com/FqvB/birdiebook.git
@@ -16,7 +28,7 @@ swift run
 ```
 
 Always run it from the `birdiebook` folder, because your courses are kept there. The first start takes longer while
-the app is built. The map needs an internet connection.
+the app is built.
 
 ### As a normal app
 
@@ -31,6 +43,8 @@ it may use your Documents folder, allow it, or it cannot read your courses.
 
 The app still uses the courses in the `birdiebook` folder, so keep that folder. Run `./build_app.sh` again after
 updating the code or moving the folder.
+
+To make the disk image for a release, run `./build_app.sh dmg`. This needs Xcode.
 
 ## Quick start
 
@@ -86,7 +100,7 @@ only a few. Everything you don't mark is drawn as rough.
 If a key does nothing, you are probably still typing in the notes. Click the map first.
 
 Everything is saved as you work, and is there to edit the next time you open the app. It is kept in
-`courses/<name>/course.json`. Course folders are not in the git repository, so copy them somewhere safe as a backup.
+`course.json` in the [course's folder](#your-files). Copy that folder somewhere safe as a backup.
 
 ## Read the pages
 
@@ -146,6 +160,9 @@ Without this data the pages say "No terrain data" and everything else still work
 
 4. Restart BirdieBook.
 
+The script comes with the code, not the downloaded app: get it with `git clone` as under
+[Build it yourself](#build-it-yourself), and give it a folder such as `~/Documents/BirdieBook/"My Course"`.
+
 If only some greens say "No terrain data", a tile is missing. Add it and run the script again.
 
 ## Make and print the books
@@ -172,7 +189,8 @@ To export the books of every course without opening the app, run `swift run Bird
 
 ## Your files
 
-Each course is a folder in `courses`:
+Each course is a folder. The downloaded app keeps them in `Documents/BirdieBook`, and an app you built yourself keeps
+them in `courses` in the `birdiebook` folder. To switch, move the course folders from one place to the other.
 
 | File | Contents |
 |---|---|

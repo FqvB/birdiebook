@@ -8,9 +8,15 @@ struct CourseFolder: Hashable {
     var exportsURL: URL { url.appendingPathComponent("exports") }
     private var courseURL: URL { url.appendingPathComponent("course.json") }
 
-    /// build_app.sh writes the project folder into the app. Under `swift run` it is the current directory.
-    private static let library = URL(fileURLWithPath: Bundle.main.object(forInfoDictionaryKey: "BirdieBookFolder") as? String
-        ?? FileManager.default.currentDirectoryPath).appendingPathComponent("courses")
+    /// The downloaded app keeps its courses in Documents. An app built with build_app.sh uses the project folder,
+    /// which the script writes into it, and `swift run` uses the current directory.
+    private static let library: URL = {
+        if let projectFolder = Bundle.main.object(forInfoDictionaryKey: "BirdieBookFolder") as? String {
+            return URL(fileURLWithPath: projectFolder).appendingPathComponent("courses")
+        }
+        if Bundle.main.bundleURL.pathExtension == "app" { return URL.documentsDirectory.appendingPathComponent("BirdieBook") }
+        return URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("courses")
+    }()
 
     static func all() -> [CourseFolder] {
         let contents = try? FileManager.default.contentsOfDirectory(at: library, includingPropertiesForKeys: [.isDirectoryKey],
