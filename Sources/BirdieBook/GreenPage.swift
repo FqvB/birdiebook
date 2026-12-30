@@ -58,8 +58,9 @@ enum GreenPage {
             drawMarker("H", at: pagePosition(points.highest.position), in: context)
             drawMarker("L", at: pagePosition(points.lowest.position), in: context)
         }
+        let numberPlaces = drawGridNumbers(surface, pagePosition, in: context)
         if printsCompass {
-            PageDrawing.drawCompass(north: surface.north, in: drawingArea, awayFrom: surface.outline.points.map(pagePosition),
+            PageDrawing.drawCompass(north: surface.north, in: drawingArea, awayFrom: surface.outline.points.map(pagePosition) + numberPlaces,
                                     ink: satelliteImage == nil ? .black : .white, context: context)
         }
         context.restoreGState()
@@ -93,21 +94,46 @@ enum GreenPage {
         context.setShouldAntialias(true)
     }
 
-    /// Counted from the front of the green and from its middle line.
+    /// Lines every 5 m, counted from the front of the green and from its middle line, which are both drawn heavier.
     private static func drawFiveMetreGrid(_ surface: GreenSurface, _ pagePosition: (CGPoint) -> CGPoint, in context: CGContext) {
         let area = surface.bounds.insetBy(dx: -5, dy: -5)
-        let front = surface.bounds.minY, middle = surface.bounds.midX
-        for step in -20...20 {
-            let x = middle + 5 * Double(step), y = front + 5 * Double(step)
-            if (area.minX...area.maxX).contains(x) {
-                PageDrawing.drawLine(from: pagePosition(CGPoint(x: x, y: area.minY)), to: pagePosition(CGPoint(x: x, y: area.maxY)),
-                                     width: 0.35, colour: .gray, in: context)
-            }
-            if (area.minY...area.maxY).contains(y) {
-                PageDrawing.drawLine(from: pagePosition(CGPoint(x: area.minX, y: y)), to: pagePosition(CGPoint(x: area.maxX, y: y)),
-                                     width: 0.35, colour: .gray, in: context)
-            }
+        for (step, x) in gridColumns(of: surface) {
+            PageDrawing.drawLine(from: pagePosition(CGPoint(x: x, y: area.minY)), to: pagePosition(CGPoint(x: x, y: area.maxY)),
+                                 width: step == 0 ? 1 : 0.5, colour: gridColour, in: context)
         }
+        for (step, y) in gridRows(of: surface) {
+            PageDrawing.drawLine(from: pagePosition(CGPoint(x: area.minX, y: y)), to: pagePosition(CGPoint(x: area.maxX, y: y)),
+                                 width: step == 0 ? 1 : 0.5, colour: gridColour, in: context)
+        }
+    }
+
+    private static let gridColour = NSColor(red: 0.10, green: 0.15, blue: 0.45, alpha: 1)
+
+    /// Lines across the green that reach it, with their number of 5 m steps from the front.
+    private static func gridRows(of surface: GreenSurface) -> [(step: Int, y: Double)] {
+        (0...40).map { ($0, surface.bounds.minY + 5 * Double($0)) }.filter { $0.1 <= surface.bounds.maxY + 5 }
+    }
+
+    /// Lines along the green, with their number of 5 m steps to the right of the middle.
+    private static func gridColumns(of surface: GreenSurface) -> [(step: Int, x: Double)] {
+        (-20...20).map { ($0, surface.bounds.midX + 5 * Double($0)) }.filter { abs($0.1 - surface.bounds.midX) <= surface.bounds.width / 2 + 5 }
+    }
+
+    /// Metres from the front on the left, and metres to either side of the middle below. Returns where the numbers are.
+    private static func drawGridNumbers(_ surface: GreenSurface, _ pagePosition: (CGPoint) -> CGPoint, in context: CGContext) -> [CGPoint] {
+        let area = surface.bounds.insetBy(dx: -5, dy: -5)
+        let corner = pagePosition(area.origin)
+        // On a green that nearly fills the page, the numbers move in from the edge.
+        let left = max(corner.x - 9, drawingArea.minX + 9), bottom = max(corner.y - 7, drawingArea.minY + 7)
+        let rowNumbers = gridRows(of: surface).map { (text: "\(5 * $0.step)", place: CGPoint(x: left, y: pagePosition(CGPoint(x: 0, y: $0.y)).y)) }
+        let columnNumbers = gridColumns(of: surface).map { column in
+            let side = column.step == 0 ? "" : (column.step < 0 ? "L" : "R")
+            return (text: "\(side)\(5 * abs(column.step))", place: CGPoint(x: pagePosition(CGPoint(x: column.x, y: 0)).x, y: bottom))
+        }
+        for number in rowNumbers + columnNumbers {
+            PageDrawing.drawLabel(number.text, centredAt: number.place, fontSize: 7, colour: gridColour, in: context)
+        }
+        return (rowNumbers + columnNumbers).map(\.place)
     }
 
     private static func drawContours(_ surface: GreenSurface, _ pagePosition: (CGPoint) -> CGPoint, in context: CGContext) {

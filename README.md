@@ -131,7 +131,9 @@ bunkers and blue for water. Single trees are drawn 6 m wide, whatever their real
 
 - The direction you approach from is at the bottom of the page.
 - Colours show the slope in percent, and arrows point downhill. No arrow means the slope is under 0.5 %.
-- Contours are 10 cm apart, with a heavier line every 50 cm. The grid is 5 m.
+- Contours are 10 cm apart, with a heavier line every 50 cm.
+- The blue grid is for pin positions, with a line every 5 m. The numbers on the left are metres from the front of the
+  green, and those below are metres left (L) and right (R) of its middle.
 - H and L are the highest and lowest points inside the outline.
 - The scale is always 1:480. A green too large for the page is cut off, never shrunk.
 
