@@ -34,6 +34,7 @@ enum GreenPage {
         }
         context.saveGState()
         context.clip(to: drawingArea)
+        PageDrawing.drawGround(of: hole, in: drawingArea, context: context) { pagePosition(surface.position(of: $0)) }
         drawSlopes(surface, pagePosition, in: context)
         drawFiveMetreGrid(surface, pagePosition, in: context)
         drawContours(surface, pagePosition, in: context)
@@ -55,10 +56,9 @@ enum GreenPage {
         // The scale is never reduced, so a green that does not fit is cut off at the edge of the drawing.
         let isCutOff = bounds.width * pointsPerMetre > drawingArea.width || bounds.height * pointsPerMetre > drawingArea.height
         let warning = isMissingTerrain ? "No terrain data" : (surface.highestAndLowest() == nil ? "Part of the green has no terrain data" : nil)
-        for (index, text) in [warning, isCutOff ? "Green is larger than the page at 1:480" : nil].compactMap({ $0 }).enumerated() {
-            PageDrawing.drawText(text, at: CGPoint(x: drawingArea.midX, y: drawingArea.maxY - 8 - 10 * CGFloat(index)),
-                                 font: PageDrawing.font(8), colour: .red, alignment: .centre, in: context)
-        }
+        let warnings = [warning, isCutOff ? "Green is larger than the page at 1:480" : nil].compactMap { $0 }
+        PageDrawing.drawText(warnings.joined(separator: "   "), at: CGPoint(x: drawingArea.midX, y: drawingArea.maxY + 4),
+                             font: PageDrawing.font(8), colour: .red, alignment: .centre, in: context)
     }
 
     private static func drawSlopes(_ surface: GreenSurface, _ pagePosition: (CGPoint) -> CGPoint, in context: CGContext) {

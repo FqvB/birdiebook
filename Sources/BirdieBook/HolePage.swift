@@ -105,14 +105,6 @@ enum HolePage {
 
     // MARK: Hole drawing
 
-    private static let fillColours: [(kind: CourseShapeKind, colour: NSColor)] = [
-        (.water, NSColor(red: 0.62, green: 0.80, blue: 0.93, alpha: 1)),
-        (.fairway, NSColor(red: 0.84, green: 0.93, blue: 0.78, alpha: 1)),
-        (.tee, NSColor(red: 0.70, green: 0.84, blue: 0.62, alpha: 1)),
-        (.green, NSColor(red: 0.55, green: 0.78, blue: 0.48, alpha: 1)),
-        (.bunker, NSColor(red: 0.96, green: 0.88, blue: 0.62, alpha: 1)),
-    ]
-
     private static func drawHole(_ hole: GolfHole, _ measurements: HoleMeasurements, in context: CGContext) {
         let projection = measurements.projection
         let start = measurements.myTee ?? measurements.centreline?.points.first ?? .zero
@@ -133,18 +125,10 @@ enum HolePage {
 
         context.saveGState()
         context.clip(to: drawingArea)
-        for (kind, colour) in fillColours {
-            for shape in hole.shapes where shape.kind == kind {
-                context.addPath(PageDrawing.path(through: shape.points.map { pagePosition(projection.metres(from: $0)) }, isClosed: true))
-                context.setFillColor(colour.cgColor)
-                context.setStrokeColor(NSColor.darkGray.cgColor)
-                context.setLineWidth(0.4)
-                context.drawPath(using: .fillStroke)
-            }
-        }
+        PageDrawing.drawGround(of: hole, in: drawingArea, context: context) { pagePosition(projection.metres(from: $0)) }
         if let centreline = measurements.centreline {
             context.addPath(PageDrawing.path(through: centreline.points.map(pagePosition), isClosed: false))
-            context.setStrokeColor(NSColor.gray.cgColor)
+            context.setStrokeColor(NSColor.darkGray.cgColor)
             context.setLineWidth(0.6)
             context.setLineDash(phase: 0, lengths: [3, 2])
             context.strokePath()
