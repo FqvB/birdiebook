@@ -89,7 +89,10 @@ actor EsriImagery {
     /// Tiles of about 150 m, small enough to tell the photos of one hole apart.
     private static let lookupZoom = 17
     /// Below this, the photo is too coarse to be of use.
-    private static let coarsestZoom = 12
+    static let coarsestZoom = 12
+    /// Above this, Esri fills the map with other photos, which do not change with the release. In Latvia that is one from
+    /// 2016, whatever date was chosen.
+    static let finestZoom = 19
 
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.default
@@ -218,6 +221,7 @@ actor EsriImagery {
     /// A tile as an image file. Where there is no photo this sharp, it is an enlarged part of a coarser one.
     func imageData(of tile: Tile, release: Int) async throws -> Data {
         var source = tile
+        while source.zoom > Self.finestZoom { source = source.parent }
         while true {
             if let data = try await storedData(of: source, release: release) {
                 return source == tile ? data : try Self.part(tile, of: source, data)
@@ -267,7 +271,7 @@ actor EsriImagery {
     /// One photo of an area, with the place of its top left corner on the world map in pixels of that zoom level.
     func image(of points: [GeographicPoint], pixelsPerMetre: Double, release: Int) async throws -> (image: CGImage, origin: CGPoint, zoom: Int) {
         let metresPerPixel = 156_543.034 * cos(points[0].latitude * .pi / 180)
-        let zoom = min(max(Int(log2(metresPerPixel * pixelsPerMetre).rounded(.up)), Self.coarsestZoom), 19)
+        let zoom = min(max(Int(log2(metresPerPixel * pixelsPerMetre).rounded(.up)), Self.coarsestZoom), Self.finestZoom)
         let area = boundingBox(of: points.map { Tile.pixel(of: $0, zoom: zoom) }).integral
         let size = Tile.size
         guard let context = CGContext(data: nil, width: Int(area.width), height: Int(area.height), bitsPerComponent: 8, bytesPerRow: 0,

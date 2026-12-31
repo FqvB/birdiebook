@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-version=1.5.1
+version=1.5.2
 options=(-c release)
 application=BirdieBook.app
 if [ "${1:-}" = dmg ]; then
