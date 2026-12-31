@@ -7,7 +7,7 @@
 **Print-ready yardage books for any golf course in the world.**
 
 Mark up a course on satellite photos from the year you choose, plan your shots,<br>
-add trees and slopes from your country's LiDAR data,<br>
+drop in LiDAR data from your country's mapping agency,<br>
 and get pages with carries, distances, elevation changes and green slopes.
 
 [![Latest release](https://img.shields.io/github/v/release/FqvB/birdiebook?style=for-the-badge&label=Download&color=2e7d32)](https://github.com/FqvB/birdiebook/releases/latest)

@@ -48,10 +48,13 @@ struct TerrainImport {
     private static let margin = 150.0
 
     static func run(_ urls: [URL], for course: GolfCourse, in folder: CourseFolder, progress: @escaping (String) -> Void) throws -> Report {
-        guard let courseArea = try checkedArea(of: course) else {
+        guard let courseArea = area(of: course) else {
             throw Problem(errorDescription: "Draw the holes or import them first. BirdieBook then knows which ground it needs.")
         }
         let size = metresPerDegree(at: courseArea.midY)
+        guard courseArea.width * size.longitude < 15_000, courseArea.height * size.latitude < 15_000 else {
+            throw Problem(errorDescription: "The holes of this course lie more than 15 km apart. Check for a shape in the wrong place.")
+        }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("BirdieBook-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: work) }
         var report = Report()
@@ -136,7 +139,7 @@ struct TerrainImport {
     }
 
     /// The elevation files among what was chosen, also in folders and ZIP files.
-    static func elevationFiles(in urls: [URL], unpackingInto work: URL, report: inout Report) -> [URL] {
+    private static func elevationFiles(in urls: [URL], unpackingInto work: URL, report: inout Report) -> [URL] {
         var result: [URL] = [], waiting = urls
         while !waiting.isEmpty {
             let url = waiting.removeFirst()
@@ -172,16 +175,6 @@ struct TerrainImport {
         let projection = LocalMetreProjection(origin: GeographicPoint(latitude: latitude, longitude: 0))
         let corner = projection.metres(from: GeographicPoint(latitude: latitude + 1, longitude: 1))
         return (corner.y, corner.x)
-    }
-
-    /// The area of the course, unless a stray shape makes it too large to work with.
-    static func checkedArea(of course: GolfCourse) throws -> CGRect? {
-        guard let area = area(of: course) else { return nil }
-        let size = metresPerDegree(at: area.midY)
-        guard area.width * size.longitude < 15_000, area.height * size.latitude < 15_000 else {
-            throw Problem(errorDescription: "The holes of this course lie more than 15 km apart. Check for a shape in the wrong place.")
-        }
-        return area
     }
 
     /// Longitudes and latitudes of the course with some ground around it. Nil before anything has been drawn.

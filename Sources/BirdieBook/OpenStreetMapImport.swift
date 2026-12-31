@@ -169,19 +169,8 @@ enum OpenStreetMapImport {
                 continue
             }
         }
-        return Self.shapes(shapes, beside: lines, projection: projection)
-    }
-
-    static func shapes(_ shapes: [CourseShape], beside holes: [GolfHole], projection: LocalMetreProjection) -> [Int: [CourseShape]] {
-        let lines = holes.compactMap { hole in
-            hole.firstShape(ofKind: .centreline).map { (hole.number, Polyline(points: $0.points.map(projection.metres))) }
-        }
-        return Self.shapes(shapes, beside: Dictionary(uniqueKeysWithValues: lines), projection: projection)
-    }
-
-    /// Trees between two holes belong to both, as the same shape.
-    private static func shapes(_ shapes: [CourseShape], beside lines: [Int: Polyline], projection: LocalMetreProjection) -> [Int: [CourseShape]] {
-        lines.mapValues { line in
+        // Trees between two holes belong to both, as the same shape.
+        return lines.mapValues { line in
             shapes.filter { shape in
                 let points = shape.points.map(projection.metres)
                 return points.contains { line.distance(to: $0) < treeDistanceFromCentreline }

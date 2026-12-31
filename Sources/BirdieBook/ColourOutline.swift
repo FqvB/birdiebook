@@ -89,7 +89,7 @@ struct ColourOutline: Sendable {
             guard squareMetres >= limits.area.lowerBound else { continue }
             if Double(area) < Double(previousArea) * 1.01 { continue }
             previousArea = area
-            let outline = Polygon(points: Self.smoothed(Self.edge(of: region, width: width, height: height), radius: smoothingRadius))
+            let outline = Polygon(points: Self.smoothed(edge(of: region), radius: smoothingRadius))
             let length = outline.edges.reduce(0) { $0 + distanceBetween($1.start, $1.end) }
             let compactness = 4 * .pi * outline.area / (length * length) // 1 for a circle.
             let score = sharpness(ofEdgeOf: region) * compactness
@@ -102,7 +102,7 @@ struct ColourOutline: Sendable {
 
     func points(at level: Int) -> [GeographicPoint]? {
         guard let region = region(at: level) else { return nil }
-        let edge = Self.smoothed(Self.edge(of: region, width: width, height: height), radius: smoothingRadius)
+        let edge = Self.smoothed(edge(of: region), radius: smoothingRadius)
         let points = Self.simplified(edge, accuracy: limits.pointAccuracy * pixelsPerMetre)
         return points.count >= 3 ? points.map { projection.geographicPoint(fromMetres: $0.applying(toGround)) } : nil
     }
@@ -192,12 +192,8 @@ struct ColourOutline: Sendable {
 
     // MARK: Regions
 
-    private func resized(_ region: [Bool], by radius: Int, growing: Bool) -> [Bool] {
-        Self.resized(region, width: width, height: height, by: radius, growing: growing)
-    }
-
     /// Grows or shrinks a region by a number of pixels in every direction.
-    static func resized(_ region: [Bool], width: Int, height: Int, by radius: Int, growing: Bool) -> [Bool] {
+    private func resized(_ region: [Bool], by radius: Int, growing: Bool) -> [Bool] {
         // Squared distance to the nearest pixel of the other sort, first along the rows and then across them.
         let far = width + height
         var distances = [Int](repeating: far, count: region.count)
@@ -269,7 +265,7 @@ struct ColourOutline: Sendable {
     // MARK: Edges
 
     /// Walks once around a region along the sides of its pixels.
-    static func edge(of region: [Bool], width: Int, height: Int) -> [CGPoint] {
+    private func edge(of region: [Bool]) -> [CGPoint] {
         func isInside(_ column: Int, _ row: Int) -> Bool {
             (0..<width).contains(column) && (0..<height).contains(row) && region[row * width + column]
         }
@@ -293,7 +289,7 @@ struct ColourOutline: Sendable {
         return points
     }
 
-    static func smoothed(_ points: [CGPoint], radius: Int) -> [CGPoint] {
+    private static func smoothed(_ points: [CGPoint], radius: Int) -> [CGPoint] {
         guard points.count > 2 * radius + 1 else { return points }
         return points.indices.map { index in
             var sum = CGPoint.zero
@@ -307,7 +303,7 @@ struct ColourOutline: Sendable {
     }
 
     /// Leaves out points of a closed line that lie closer to it than the accuracy (Douglas-Peucker).
-    static func simplified(_ points: [CGPoint], accuracy: Double) -> [CGPoint] {
+    private static func simplified(_ points: [CGPoint], accuracy: Double) -> [CGPoint] {
         guard points.count > 3 else { return points }
         let opposite = points.indices.max { distanceBetween(points[0], points[$0]) < distanceBetween(points[0], points[$1]) }!
         let closed = points + [points[0]]

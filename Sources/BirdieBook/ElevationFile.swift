@@ -223,7 +223,7 @@ struct StatedSystem {
     }
 }
 
-/// LAS and LAZ: millions of measured points, each with the kind of thing it was measured on.
+/// LAS and LAZ: millions of measured points, of which only those on the ground are used.
 enum PointCloud {
     private struct Problem: LocalizedError { let errorDescription: String? }
 
@@ -269,20 +269,6 @@ enum PointCloud {
 
     /// Calls back with every point on the ground inside the area.
     static func forEachGroundPoint(in url: URL, inside area: CGRect, _ body: (_ x: Double, _ y: Double, _ height: Double) -> Void) throws {
-        var pointCount = 0, groundCount = 0
-        try forEachPoint(in: url, inside: area) { x, y, height, kind in
-            pointCount += 1
-            guard kind == 2 || kind == 8 else { return } // Ground, and the ground points picked out for a model.
-            groundCount += 1
-            body(x, y, height)
-        }
-        guard groundCount > 0 || pointCount == 0 else {
-            throw Problem(errorDescription: "Its points are not sorted into ground, trees and buildings. Download a classified point cloud, or the terrain model (DTM).")
-        }
-    }
-
-    /// Calls back with every point inside the area, and the number that the LAS format gives to what it was measured on.
-    static func forEachPoint(in url: URL, inside area: CGRect, _ body: (_ x: Double, _ y: Double, _ height: Double, _ kind: UInt8) -> Void) throws {
         try withReader(url) { reader, header in
             var pointer: UnsafeMutablePointer<laszip_point>?
             guard laszip_get_point_pointer(reader, &pointer) == 0, let point = pointer else { throw Problem(errorDescription: "The points could not be read.") }
@@ -292,12 +278,20 @@ enum PointCloud {
             func whole(_ value: Double, _ offset: Double, _ scale: Double) -> Int32 { Int32(clamping: Int64(min(max((value - offset) / scale, -1e10), 1e10))) }
             let left = whole(area.minX, header.x_offset, header.x_scale_factor), right = whole(area.maxX, header.x_offset, header.x_scale_factor)
             let bottom = whole(area.minY, header.y_offset, header.y_scale_factor), top = whole(area.maxY, header.y_offset, header.y_scale_factor)
+            var pointCount = 0, groundCount = 0
             for _ in 0..<count {
                 guard laszip_read_point(reader) == 0 else { throw Problem(errorDescription: "The point cloud is damaged or was not downloaded completely.") }
                 let p = point.pointee
                 guard p.X >= left, p.X <= right, p.Y >= bottom, p.Y <= top, p.withheld_flag == 0, p.extended_classification_flags & 4 == 0 else { continue }
+                pointCount += 1
+                let kind = hasExtendedClasses ? p.extended_classification : p.classification
+                guard kind == 2 || kind == 8 else { continue } // Ground, and the ground points picked out for a model.
+                groundCount += 1
                 body(Double(p.X) * header.x_scale_factor + header.x_offset, Double(p.Y) * header.y_scale_factor + header.y_offset,
-                     Double(p.Z) * header.z_scale_factor + header.z_offset, hasExtendedClasses ? p.extended_classification : p.classification)
+                     Double(p.Z) * header.z_scale_factor + header.z_offset)
+            }
+            guard groundCount > 0 || pointCount == 0 else {
+                throw Problem(errorDescription: "Its points are not sorted into ground, trees and buildings. Download a classified point cloud, or the terrain model (DTM).")
             }
         }
     }

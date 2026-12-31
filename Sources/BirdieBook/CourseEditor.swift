@@ -73,7 +73,7 @@ final class CourseEditor: ObservableObject {
     @Published private(set) var branchStart: (letter: String, points: [GeographicPoint])?
     @Published private(set) var treeDiameter = UserDefaults.standard.object(forKey: CourseEditor.treeDiameterKey) as? Double
         ?? CourseShape.typicalTreeDiameter
-    nonisolated static let treeDiameters = 2.0...24.0
+    static let treeDiameters = 2.0...24.0
     /// Bunkers, greens and water are outlined from one click inside them, instead of a click at every point.
     @Published var findsEdges = UserDefaults.standard.object(forKey: CourseEditor.findsEdgesKey) as? Bool ?? true {
         didSet {
@@ -326,39 +326,6 @@ final class CourseEditor: ObservableObject {
             message = "Added trees to \(trees.count) of \(course.holes.count) holes. OpenStreetMap rarely has all of them, so add what is missing."
         } catch {
             message = "The trees could not be imported.\n\n\(error.localizedDescription)"
-        }
-    }
-
-    /// What is being done while trees are looked for in LiDAR data.
-    @Published private(set) var treeProgress: String?
-
-    /// Unlike the trees of OpenStreetMap, these are only added where none have been drawn.
-    var canFindTrees: Bool {
-        folder != nil && isSavingAllowed && !isImporting && course.holes.contains { $0.firstShape(ofKind: .centreline) != nil }
-    }
-
-    func findTrees(in urls: [URL]) async {
-        guard canFindTrees, let importFolder = folder, !urls.isEmpty else { return }
-        isImporting = true
-        treeProgress = "Looking at the files…"
-        defer { isImporting = false; treeProgress = nil }
-        do {
-            let course = course, terrain = terrain
-            let result = try await Task.detached(priority: .userInitiated) {
-                try TreeFinder.run(urls, for: course, terrain: terrain) { text in
-                    Task { @MainActor in if self.treeProgress != nil { self.treeProgress = text } }
-                }
-            }.value
-            guard folder == importFolder else { return }
-            let shapes = Dictionary(result.shapes.values.joined().map { ($0.id, $0.kind) }, uniquingKeysWith: { kind, _ in kind }).values
-            if !shapes.isEmpty {
-                recordUndo()
-                for (holeNumber, shapes) in result.shapes { self.course.holes[holeNumber - 1].shapes += shapes }
-                save()
-            }
-            message = result.summary(treeCount: shapes.filter { $0 == .tree }.count, woodsCount: shapes.filter { $0 == .woods }.count)
-        } catch {
-            message = "The trees could not be found.\n\n\(error.localizedDescription)"
         }
     }
 
