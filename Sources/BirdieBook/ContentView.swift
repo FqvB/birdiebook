@@ -66,6 +66,8 @@ struct ContentView: View {
                 .disabled(!editor.canImport || editor.visiblePage != .map)
                 Button("Add trees from OpenStreetMap") { Task { await editor.importTrees() } }
                     .disabled(!editor.canImportTrees)
+                Button("Add trees from LiDAR…", action: chooseTreeFiles)
+                    .disabled(!editor.canFindTrees)
             }
             .padding(12)
             List(selection: Binding(get: { editor.selectedHoleNumber }, set: { if let number = $0 { editor.selectHole(number) } })) {
@@ -81,6 +83,18 @@ struct ContentView: View {
             Divider()
             holeDetails.padding(12)
         }
+    }
+
+    private func chooseTreeFiles() {
+        let panel = NSOpenPanel()
+        panel.title = "Add trees from LiDAR"
+        panel.prompt = "Find trees"
+        panel.message = "Choose LAS or LAZ point clouds, or a surface model (DSM) if the course has terrain. ZIP files and folders work too."
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        Task { await editor.findTrees(in: urls) }
     }
 
     private var holeDetails: some View {
@@ -158,7 +172,7 @@ struct ContentView: View {
             .disabled(editor.folder == nil)
             if editor.isImporting {
                 ProgressView().controlSize(.small)
-                Text("Importing from OpenStreetMap…").foregroundStyle(.secondary)
+                Text(editor.treeProgress ?? "Importing from OpenStreetMap…").foregroundStyle(.secondary).lineLimit(1)
             }
             if editor.isExporting {
                 ProgressView().controlSize(.small)
