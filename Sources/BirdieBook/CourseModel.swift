@@ -71,6 +71,10 @@ struct GolfCourse: Codable {
         get { printsSatelliteImagesSetting ?? false }
         set { printsSatelliteImagesSetting = newValue }
     }
+    /// The release of Esri's world map whose satellite photo is shown and printed. Nil, as in older course files, means Apple Maps.
+    var esriRelease: Int?
+    /// Whom to name for the satellite images on the printed pages, if there are any.
+    var satelliteCredit: String? { printsSatelliteImages ? (esriRelease == nil ? "Apple Maps" : EsriImagery.credit) : nil }
     /// Nil, as in older course files, means yes.
     private var printsMeasurementsSetting: Bool?
     var printsMeasurements: Bool {

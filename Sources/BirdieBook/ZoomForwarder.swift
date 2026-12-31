@@ -33,7 +33,7 @@ struct ZoomForwarder: NSViewRepresentable {
             return true
         }
 
-        private static func map(in view: NSView) -> MKMapView? {
+        static func map(in view: NSView) -> MKMapView? {
             (view as? MKMapView) ?? view.subviews.lazy.compactMap(map).first
         }
     }

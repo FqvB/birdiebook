@@ -6,19 +6,45 @@ struct SatelliteArea: Hashable {
     let corners: [GeographicPoint]
 }
 
-/// An Apple Maps photo and where three of its points are on the ground, so that it can be turned and scaled to fit a page.
+/// A satellite photo and where three of its points are on the ground, so that it can be turned and scaled to fit a page.
 struct SatelliteImage: @unchecked Sendable {
     private let image: CGImage
     private let size: CGSize
     private let references: [(ground: GeographicPoint, image: CGPoint)]
 
-    @MainActor private static var loadedImages: [SatelliteArea: SatelliteImage] = [:]
+    @MainActor private static var loadedImages: [Source: SatelliteImage] = [:]
 
-    @MainActor static func load(_ area: SatelliteArea) async throws -> SatelliteImage {
-        if let image = loadedImages[area] { return image }
+    private struct Source: Hashable {
+        let area: SatelliteArea
+        let esriRelease: Int?
+    }
+
+    /// Loads a photo from Apple Maps, or from a release of Esri's world map.
+    @MainActor static func load(_ area: SatelliteArea, esriRelease: Int?) async throws -> SatelliteImage {
+        let source = Source(area: area, esriRelease: esriRelease)
+        if let image = loadedImages[source] { return image }
         let projection = LocalMetreProjection(origin: area.corners[0])
         let bounds = boundingBox(of: area.corners.map(projection.metres))
         let middle = projection.geographicPoint(fromMetres: CGPoint(x: bounds.midX, y: bounds.midY))
+        let referencePoints = [CGPoint(x: bounds.midX, y: bounds.midY), CGPoint(x: bounds.maxX, y: bounds.midY), CGPoint(x: bounds.midX, y: bounds.maxY)]
+            .map(projection.geographicPoint)
+        let satelliteImage: SatelliteImage
+        if let esriRelease {
+            let corners = bounds.insetBy(dx: -0.02 * bounds.width, dy: -0.02 * bounds.height).corners.map(projection.geographicPoint)
+            let photo = try await EsriImagery.shared.image(of: corners, pixelsPerMetre: min(6, 1400 / max(bounds.width, bounds.height)), release: esriRelease)
+            let height = Double(photo.image.height)
+            satelliteImage = SatelliteImage(image: try compressed(photo.image), size: CGSize(width: Double(photo.image.width), height: height), references: referencePoints.map {
+                let pixel = EsriImagery.Tile.pixel(of: $0, zoom: photo.zoom)
+                return (ground: $0, image: CGPoint(x: pixel.x - photo.origin.x, y: height - (pixel.y - photo.origin.y)))
+            })
+        } else {
+            satelliteImage = try await loadFromAppleMaps(bounds, middle: middle, referencePoints)
+        }
+        loadedImages[source] = satelliteImage
+        return satelliteImage
+    }
+
+    @MainActor private static func loadFromAppleMaps(_ bounds: CGRect, middle: GeographicPoint, _ referencePoints: [GeographicPoint]) async throws -> SatelliteImage {
         let options = MKMapSnapshotter.Options()
         options.preferredConfiguration = MKImageryMapConfiguration()
         // A little extra keeps the drawing filled when the map is rounded to a slightly different area.
@@ -29,19 +55,21 @@ struct SatelliteImage: @unchecked Sendable {
         options.size = CGSize(width: bounds.width * 1.1 * pointsPerMetre, height: bounds.height * 1.1 * pointsPerMetre)
 
         let snapshot = try await MKMapSnapshotter(options: options).start()
-        // A JPEG is stored in the PDF as it is. Without it, a book takes hundreds of megabytes.
-        guard let photo = snapshot.image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              let jpeg = NSBitmapImageRep(cgImage: photo).representation(using: .jpeg, properties: [.compressionFactor: 0.8]),
+        guard let photo = snapshot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw CourseError(errorDescription: "The satellite image could not be read.")
+        }
+        return SatelliteImage(image: try compressed(photo), size: snapshot.image.size,
+                              references: referencePoints.map { (ground: $0, image: snapshot.point(for: $0.coordinate)) })
+    }
+
+    /// A JPEG is stored in the PDF as it is. Without it, a book takes hundreds of megabytes.
+    private static func compressed(_ photo: CGImage) throws -> CGImage {
+        guard let jpeg = NSBitmapImageRep(cgImage: photo).representation(using: .jpeg, properties: [.compressionFactor: 0.8]),
               let provider = CGDataProvider(data: jpeg as CFData),
               let image = CGImage(jpegDataProviderSource: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
             throw CourseError(errorDescription: "The satellite image could not be read.")
         }
-        let references = [CGPoint(x: bounds.midX, y: bounds.midY), CGPoint(x: bounds.maxX, y: bounds.midY), CGPoint(x: bounds.midX, y: bounds.maxY)]
-            .map(projection.geographicPoint)
-            .map { (ground: $0, image: snapshot.point(for: $0.coordinate)) }
-        let satelliteImage = SatelliteImage(image: image, size: snapshot.image.size, references: references)
-        loadedImages[area] = satelliteImage
-        return satelliteImage
+        return image
     }
 
     /// Turns metres on the ground into positions in the photo, in points from its bottom left corner.

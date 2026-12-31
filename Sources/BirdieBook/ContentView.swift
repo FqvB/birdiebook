@@ -18,6 +18,7 @@ struct ContentView: View {
                     toolRow.padding([.horizontal, .bottom], 8)
                     CourseMapView(editor: editor)
                         .overlay(alignment: .top) { toolOptions.padding(8) }
+                        .overlay(alignment: .bottom) { floatingBar { ImageryBar(editor: editor) }.padding(8).disabled(editor.folder == nil) }
                 case .hole:
                     PagePreview(page: .hole(editor.course.printedVersion(of: editor.hole), editor.terrain, printsCompass: editor.course.printsCompass), editor: editor)
                 case .green:
@@ -305,16 +306,24 @@ struct PagePreview: View {
     let page: BookPage
     /// Observed, because the page itself stays the same when satellite images are turned on.
     @ObservedObject var editor: CourseEditor
-    @State private var loadedImage: (area: SatelliteArea, image: SatelliteImage)?
+    @State private var loadedImage: (source: Source, image: SatelliteImage)?
 
-    private var satelliteArea: SatelliteArea? { editor.course.printsSatelliteImages ? page.satelliteArea : nil }
+    private struct Source: Hashable {
+        let area: SatelliteArea
+        let esriRelease: Int?
+    }
+
+    private var source: Source? {
+        guard editor.course.printsSatelliteImages, let area = page.satelliteArea else { return nil }
+        return Source(area: area, esriRelease: editor.course.esriRelease)
+    }
 
     var body: some View {
-        PDFPreview(data: PDFRenderer.pdf(of: [shownPage])).task(id: satelliteArea) {
-            guard let satelliteArea else { return }
+        PDFPreview(data: PDFRenderer.pdf(of: [shownPage])).task(id: source) {
+            guard let source else { return }
             do {
-                let image = try await SatelliteImage.load(satelliteArea)
-                if !Task.isCancelled { loadedImage = (satelliteArea, image) }
+                let image = try await SatelliteImage.load(source.area, esriRelease: source.esriRelease)
+                if !Task.isCancelled { loadedImage = (source, image) }
             } catch {
                 if !Task.isCancelled { editor.message = "The satellite image could not be loaded.\n\n\(error.localizedDescription)" }
             }
@@ -322,7 +331,7 @@ struct PagePreview: View {
     }
 
     private var shownPage: BookPage {
-        guard let loadedImage, loadedImage.area == satelliteArea else { return page }
+        guard let loadedImage, loadedImage.source == source else { return page }
         return page.withSatelliteImage(loadedImage.image)
     }
 }

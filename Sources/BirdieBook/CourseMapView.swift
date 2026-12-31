@@ -69,6 +69,7 @@ struct CourseMapView: View {
             }
         }
         .background(ZoomForwarder())
+        .background(EsriMapLayer(release: editor.course.esriRelease))
         .coordinateSpace(Self.mapSpace)
         .clipped()
         .onAppear(perform: zoomToSelectedHole)

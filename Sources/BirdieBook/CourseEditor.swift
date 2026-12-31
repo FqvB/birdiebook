@@ -370,6 +370,20 @@ final class CourseEditor: ObservableObject {
         save()
     }
 
+    /// Nil shows Apple Maps.
+    func setEsriRelease(_ release: Int?) {
+        course.esriRelease = release
+        save()
+    }
+
+    /// The place whose satellite photos can be chosen: the middle of the hole, or of the map while nothing is drawn yet.
+    var imageryPlace: GeographicPoint? {
+        let points = hole.shapes.filter { !$0.kind.isSurroundings }.flatMap(\.points) + [hole.myTee].compactMap { $0 }
+        guard !points.isEmpty else { return mapCentre ?? course.startingLocation }
+        let area = boundingBox(of: points.map { CGPoint(x: $0.longitude, y: $0.latitude) })
+        return GeographicPoint(latitude: area.midY, longitude: area.midX)
+    }
+
     func setPrintsMeasurements(_ printsMeasurements: Bool) {
         course.printsMeasurements = printsMeasurements
         save()
@@ -622,7 +636,7 @@ final class CourseEditor: ObservableObject {
         isFindingEdge = true
         edgeTask = Task {
             do {
-                let photo = try await SatelliteImage.load(area)
+                let photo = try await SatelliteImage.load(area, esriRelease: course.esriRelease)
                 let found = await Task.detached { () -> (outline: ColourOutline, level: Int, points: [GeographicPoint])? in
                     guard let outline = ColourOutline(kind: kind, start: place, photo: photo) else { return nil }
                     let level = outline.bestLevel() ?? ColourOutline.middleLevel

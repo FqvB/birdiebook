@@ -5,7 +5,7 @@ enum BookPage {
     case cover(courseName: String, title: String)
     case hole(GolfHole, Terrain?, printsCompass: Bool, satelliteImage: SatelliteImage? = nil)
     case green(GolfHole, Terrain?, printsCompass: Bool, satelliteImage: SatelliteImage? = nil)
-    case credits(terrainCredit: String?, usesSatelliteImages: Bool)
+    case credits(terrainCredit: String?, satelliteCredit: String?)
 
     static let size = CGSize(width: 4.25 * 72, height: 7 * 72)
     /// Scale 1:480, the largest at which a green may be printed.
@@ -23,10 +23,10 @@ enum BookPage {
             HolePage.draw(hole, terrain: terrain, printsCompass: printsCompass, satelliteImage: satelliteImage, in: context)
         case let .green(hole, terrain, printsCompass, satelliteImage):
             GreenPage.draw(hole, terrain: terrain, printsCompass: printsCompass, satelliteImage: satelliteImage, in: context)
-        case let .credits(terrainCredit, usesSatelliteImages):
-            if usesSatelliteImages {
-                PageDrawing.drawText("Satellite images: Apple Maps", at: CGPoint(x: middle.x, y: 74), font: PageDrawing.font(8),
-                                     alignment: .centre, in: context)
+        case let .credits(terrainCredit, satelliteCredit):
+            if let satelliteCredit {
+                PageDrawing.drawText("Satellite images: \(satelliteCredit)", at: CGPoint(x: middle.x, y: 74), font: PageDrawing.font(6.5),
+                                     alignment: .centre, maximumWidth: Self.size.width - 36, in: context)
             }
             PageDrawing.drawText("Map data © OpenStreetMap contributors", at: CGPoint(x: middle.x, y: 60),
                                  font: PageDrawing.font(8), alignment: .centre, in: context)
@@ -63,9 +63,9 @@ enum Book: String, CaseIterable {
         switch self {
         case .tournament:
             [.cover(courseName: courseName, title: rawValue)]
-                + course.holes.flatMap { [.hole(course.printedVersion(of: $0), terrain, printsCompass: course.printsCompass), .green($0, terrain, printsCompass: course.printsCompass)] } + [.credits(terrainCredit: terrain?.credit, usesSatelliteImages: course.printsSatelliteImages)]
+                + course.holes.flatMap { [.hole(course.printedVersion(of: $0), terrain, printsCompass: course.printsCompass), .green($0, terrain, printsCompass: course.printsCompass)] } + [.credits(terrainCredit: terrain?.credit, satelliteCredit: course.satelliteCredit)]
         case .course:
-            course.holes.map { .hole(course.printedVersion(of: $0), terrain, printsCompass: course.printsCompass) } + [.credits(terrainCredit: terrain?.credit, usesSatelliteImages: course.printsSatelliteImages)]
+            course.holes.map { .hole(course.printedVersion(of: $0), terrain, printsCompass: course.printsCompass) } + [.credits(terrainCredit: terrain?.credit, satelliteCredit: course.satelliteCredit)]
         }
     }
 
@@ -83,7 +83,7 @@ enum Book: String, CaseIterable {
         var bookPages = pages(of: course, courseName: folder.name, terrain: terrain)
         if course.printsSatelliteImages {
             for (index, page) in bookPages.enumerated() {
-                if let area = page.satelliteArea { bookPages[index] = page.withSatelliteImage(try await SatelliteImage.load(area)) }
+                if let area = page.satelliteArea { bookPages[index] = page.withSatelliteImage(try await SatelliteImage.load(area, esriRelease: course.esriRelease)) }
             }
         }
         try PDFRenderer.pdf(of: bookPages).write(to: bookURL, options: .atomic)
