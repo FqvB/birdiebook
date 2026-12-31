@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-version=1.3.3
+version=1.4-beta.1
 options=(-c release)
 application=BirdieBook.app
 if [ "${1:-}" = dmg ]; then
@@ -20,6 +20,7 @@ swift build "${options[@]}"
 rm -rf "$application"
 mkdir -p "$application/Contents/MacOS" "$application/Contents/Resources"
 cp docs/BirdieBook.icns "$application/Contents/Resources/"
+cp Sources/LASzip/COPYING.txt "$application/Contents/Resources/LASzip licence.txt"
 cp "$(swift build "${options[@]}" --show-bin-path)/BirdieBook" "$application/Contents/MacOS/"
 
 information="$application/Contents/Info.plist"

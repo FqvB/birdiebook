@@ -167,6 +167,67 @@ final class CourseEditor: ObservableObject {
         }
     }
 
+    // MARK: Terrain
+
+    /// What the terrain window shows while files are read, and what came of it.
+    @Published private(set) var terrainProgress: String?
+    @Published private(set) var terrainResult = ""
+    @Published private(set) var terrainCoverage: TerrainCoverage?
+
+    func openTerrain() {
+        terrainResult = ""
+        updateTerrainCoverage()
+    }
+
+    private func updateTerrainCoverage() {
+        terrainCoverage = folder.map { TerrainCoverage(course: course, terrain: terrain, imported: TerrainTile.load(from: $0)) }
+    }
+
+    func importTerrain(from urls: [URL]) async {
+        guard let folder, terrainProgress == nil, !urls.isEmpty else { return }
+        terrainProgress = "Looking at the files…"
+        terrainResult = ""
+        defer { terrainProgress = nil }
+        do {
+            let course = course
+            let report = try await Task.detached(priority: .userInitiated) {
+                try TerrainImport.run(urls, for: course, in: folder) { text in Task { @MainActor in if self.terrainProgress != nil { self.terrainProgress = text } } }
+            }.value
+            guard self.folder == folder else { return }
+            terrain = try Terrain.load(from: folder)
+            terrainResult = report.summary
+        } catch {
+            terrainResult = error.localizedDescription
+        }
+        updateTerrainCoverage()
+    }
+
+    /// The files go to the Trash, so that they can be put back.
+    func removeTerrain() {
+        guard let folder else { return }
+        do {
+            for name in Terrain.fileNames {
+                let url = folder.url.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+            }
+            terrainResult = "The terrain is in the Trash."
+        } catch {
+            terrainResult = "The terrain could not be removed. \(error.localizedDescription)"
+        }
+        terrain = try? Terrain.load(from: folder)
+        updateTerrainCoverage()
+    }
+
+    func setTerrainCredit(_ credit: String) {
+        guard let folder, terrain != nil, credit != terrain?.credit ?? "" else { return }
+        do {
+            try Data(credit.utf8).write(to: folder.url.appendingPathComponent(Terrain.creditFileName), options: .atomic)
+            terrain = try Terrain.load(from: folder)
+        } catch {
+            terrainResult = "The credit could not be saved. \(error.localizedDescription)"
+        }
+    }
+
     // MARK: Course files
 
     var canExportCourse: Bool { folder != nil && isSavingAllowed }
@@ -196,8 +257,8 @@ final class CourseEditor: ObservableObject {
             let file = try CourseFile(readingFrom: url)
             let name = CourseFolder.unusedName(like: file.name)
             open(try CourseFolder.create(named: name, includingPlan ? file.course : file.course.withoutPlan))
-            message = "Imported “\(name)” as a new course.\n\nElevation data is not part of the file. Without it, the pages have no slopes or "
-                + "elevation changes."
+            message = "Imported “\(name)” as a new course.\n\nElevation data is not part of the file. Press Terrain to add it. Without it, the pages have no "
+                + "slopes or elevation changes."
         } catch {
             message = "The course could not be imported.\n\n\(error.localizedDescription)"
         }

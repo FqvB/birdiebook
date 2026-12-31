@@ -7,6 +7,7 @@
 **Print-ready yardage books for any golf course in the world.**
 
 Mark up a course on a satellite map, plan your shots,<br>
+drop in LiDAR data from your country's mapping agency,<br>
 and get pages with carries, distances, elevation changes and green slopes.
 
 [![Latest release](https://img.shields.io/github/v/release/FqvB/birdiebook?style=for-the-badge&label=Download&color=2e7d32)](https://github.com/FqvB/birdiebook/releases/latest)
@@ -50,5 +51,5 @@ To make the disk image for a release, run `./build_app.sh dmg`. This needs Xcode
 
 <div align="center">
 <br>
-<sub>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a></sub>
+<sub>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. LAZ files are read with <a href="https://laszip.org">LASzip</a>. Map grids from the <a href="https://epsg.org">EPSG Dataset</a>.</sub>
 </div>
