@@ -5,6 +5,7 @@ struct ContentView: View {
     @ObservedObject var editor: CourseEditor
     @State private var keyboardMonitor: Any?
     @State private var isCreatingCourse = false
+    @State private var isShowingTerrain = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -26,6 +27,7 @@ struct ContentView: View {
         }
         .navigationTitle([editor.folder?.name, "Hole \(editor.selectedHoleNumber)"].compactMap { $0 }.joined(separator: " – "))
         .sheet(isPresented: $isCreatingCourse) { NewCourseSheet(editor: editor) }
+        .sheet(isPresented: $isShowingTerrain) { TerrainSheet(editor: editor) }
         .alert("BirdieBook", isPresented: Binding(get: { editor.message != nil },
                                                   set: { if !$0 { editor.message = nil } })) {
         } message: {
@@ -145,6 +147,14 @@ struct ContentView: View {
                     .toggleStyle(.button).labelStyle(.titleAndIcon).tint(.orange)
                     .help("Change greens, bunkers, water, trees and the rest of the course")
             }
+            Button("Terrain", systemImage: "mountain.2") {
+                editor.finishDrawing()
+                editor.openTerrain()
+                isShowingTerrain = true
+            }
+            .labelStyle(.titleAndIcon)
+            .help("Add LiDAR or other elevation data, for the slopes of greens and elevation changes")
+            .disabled(editor.folder == nil)
             if editor.isImporting {
                 ProgressView().controlSize(.small)
                 Text("Importing from OpenStreetMap…").foregroundStyle(.secondary)

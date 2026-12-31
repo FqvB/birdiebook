@@ -1,26 +1,30 @@
 import Foundation
 
-/// Ground heights in metres, read from the terrain.bin and terrain.hdr that prepare_terrain.sh writes.
+/// Ground heights in metres, read from the terrain.bin and terrain.hdr that an import writes.
 struct Terrain {
     /// Who to credit for the data, from terrain_credit.txt.
     let credit: String?
     private let heights: Data
-    private let columnCount: Int
-    private let rowCount: Int
-    private let westEdge: Double
-    private let northEdge: Double
-    private let degreesPerColumn: Double
-    private let degreesPerRow: Double
+    let columnCount: Int
+    let rowCount: Int
+    let westEdge: Double
+    let northEdge: Double
+    let degreesPerColumn: Double
+    let degreesPerRow: Double
     private let nodataValue: Float
+
+    static let creditFileName = "terrain_credit.txt"
+    static let fileNames = ["terrain.bin", "terrain.hdr", "terrain_tiles.json", creditFileName]
 
     /// Returns nil when the course has no terrain yet.
     static func load(from folder: CourseFolder) throws -> Terrain? {
         let binaryURL = folder.url.appendingPathComponent("terrain.bin")
         guard FileManager.default.fileExists(atPath: binaryURL.path) else { return nil }
         let header = try String(contentsOf: folder.url.appendingPathComponent("terrain.hdr"), encoding: .utf8)
-        let credit = try? String(contentsOf: folder.url.appendingPathComponent("terrain_credit.txt"), encoding: .utf8)
+        let credit = try? String(contentsOf: folder.url.appendingPathComponent(creditFileName), encoding: .utf8)
+        let trimmedCredit = credit?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return try Terrain(header: header, heights: Data(contentsOf: binaryURL, options: .mappedIfSafe),
-                           credit: credit?.trimmingCharacters(in: .whitespacesAndNewlines))
+                           credit: trimmedCredit.isEmpty ? nil : trimmedCredit)
     }
 
     private init(header: String, heights: Data, credit: String?) throws {
@@ -36,7 +40,7 @@ struct Terrain {
               fields["bands"] == "1", fields["data type"] == "4", fields["byte order"] == "0", fields["header offset"] == "0",
               let nodataValue = fields["data ignore value"].flatMap(Float.init),
               mapInformation.first == "Geographic Lat/Lon", mapNumbers.count == 6
-        else { throw CourseError(errorDescription: "terrain.hdr is not in the format that prepare_terrain.sh writes.") }
+        else { throw CourseError(errorDescription: "terrain.hdr is not in the format that BirdieBook writes.") }
         guard heights.count == columnCount * rowCount * MemoryLayout<Float>.size else {
             throw CourseError(errorDescription: "terrain.bin does not have the size that terrain.hdr gives.")
         }
@@ -52,7 +56,7 @@ struct Terrain {
         northEdge = mapNumbers[3] + (mapNumbers[1] - 1) * degreesPerRow
     }
 
-    private func height(column: Int, row: Int) -> Double? {
+    func height(column: Int, row: Int) -> Double? {
         let offset = (row * columnCount + column) * MemoryLayout<Float>.size
         let value = heights.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Float.self) }
         return value == nodataValue || !value.isFinite ? nil : Double(value)

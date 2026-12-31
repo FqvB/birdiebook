@@ -56,7 +56,7 @@ final class Updater: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: request)
             try Self.checkResponse(response)
             let release = try JSONDecoder().decode(Release.self, from: data)
-            guard release.version.compare(currentVersion, options: .numeric) == .orderedDescending else {
+            guard Self.isVersion(release.version, newerThan: currentVersion) else {
                 status = "BirdieBook is up to date."
                 return
             }
@@ -110,6 +110,13 @@ final class Updater: ObservableObject {
             status = "Version \(update.version) could not be installed. Download it from \(Self.downloadPage). \(error.localizedDescription)"
             return false
         }
+    }
+
+    /// A beta, such as 1.4-beta.1, comes before the version it leads up to.
+    nonisolated static func isVersion(_ version: String, newerThan current: String) -> Bool {
+        let parts = current.split(separator: "-", maxSplits: 1)
+        let order = version.compare(String(parts.first ?? ""), options: .numeric)
+        return order == .orderedDescending || (order == .orderedSame && parts.count == 2)
     }
 
     // MARK: Checking the download

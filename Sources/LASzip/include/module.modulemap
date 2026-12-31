@@ -1,0 +1,4 @@
+module LASzip {
+    header "laszip_api.h"
+    export *
+}
